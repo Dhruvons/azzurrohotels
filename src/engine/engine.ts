@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type ApiResult, HotelApi } from '../api/client.js';
+import { type ApiResult, HotelApi, type Priority } from '../api/client.js';
 import {
   asArray,
   bookingIdOf,
@@ -10,6 +10,7 @@ import {
   normalizeRoom,
   parseStatus,
 } from '../api/normalize.js';
+import { type PageMemory, readAllPages } from '../api/pages.js';
 import { LlmClient } from '../ai/llm.js';
 import type { Config } from '../config.js';
 import { DAY_END, DAY_START, formatClock, HotelClock, parseClock } from '../domain/time.js';
@@ -329,13 +330,15 @@ export class Engine {
     const s = this.state;
     if (b.detailsKnown || s.onCooldown(`lookup:${b.id}`)) return;
     s.setCooldown(`lookup:${b.id}`, 15000);
-    const one = await this.api.get(`/bookings/${encodeURIComponent(String(b.apiId))}`, 0);
-    if (one.ok && one.data && typeof one.data === 'object') {
+    // Not every hotel system can look up a single booking; after one "no such address" only the report is used.
+    const one = this.noSingleBooking ? null : await this.api.get(`/bookings/${encodeURIComponent(String(b.apiId))}`, 0);
+    if (one?.status === 404) this.noSingleBooking = true;
+    if (one?.ok && one.data && typeof one.data === 'object') {
       const o = one.data as Record<string, any>;
       const raw = o.booking ?? o.data ?? o;
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) applyBookingFields(b, extractBookingFields(raw, this.clock.date), this.now(), 'event');
     }
-    if (b.detailsKnown === false) await this.syncBookings();
+    if (b.detailsKnown === false) await this.syncBookings(0);
     if (b.detailsKnown) {
       this.act('info', `Found the missing booking details for ${who(b)}: ${b.roomType}${b.comment ? `, comment "${b.comment}"` : ''}`);
       if (b.comment) this.comments.analyze(b);
@@ -345,18 +348,31 @@ export class Engine {
     }
   }
 
-  async syncBookings(): Promise<void> {
-    const res = await this.api.get('/bookings', 2);
-    if (!res.ok) return;
-    const data = res.data as Record<string, any> | any[] | null;
-    const meta: Record<string, any> = data && !Array.isArray(data) ? data : {};
+  /** Reads the whole booking report, all pages. Calls that overlap share one read. */
+  syncBookings(priority: Priority = 2): Promise<void> {
+    this.bookingsRead ??= this.readBookings(priority).finally(() => (this.bookingsRead = null));
+    return this.bookingsRead;
+  }
+
+  private async readBookings(priority: Priority): Promise<void> {
+    const id = (raw: any) => {
+      const v = bookingIdOf(raw);
+      return v === null ? null : String(v);
+    };
+    const report = await readAllPages((p) => this.api.get(p, priority), '/bookings', ['bookings', 'items', 'data', 'results'], id, this.bookingPages);
+    if (!report.ok) return;
+    const meta = report.meta;
+    const size = `${report.rows.length} bookings on ${report.pages} page${report.pages === 1 ? '' : 's'}`;
+    if (size !== this.lastReportSize) {
+      this.lastReportSize = size;
+      this.log.info(`Booking report: ${size}`, { pagedBy: this.bookingPages.style, fields: meta });
+    }
+    if (!report.complete) this.log.debug('The booking report has more pages than could be read this time - it will be read again');
     const reportTime = parseClock(meta.refreshed_at ?? meta.generated_at ?? meta.as_of ?? meta.updated_at ?? meta.report_time ?? null);
     const s = this.state;
     s.bookingsReportTime = reportTime ?? Math.floor(this.now() / 60) * 60;
-    for (const raw of asArray(data, 'bookings', 'items', 'data', 'results')) {
-      if (!raw || typeof raw !== 'object') continue;
-      const apiId = bookingIdOf(raw);
-      if (apiId === null) continue;
+    for (const raw of report.rows) {
+      const apiId = bookingIdOf(raw)!;
       const b = s.ensureBooking(String(apiId), apiId);
       const beforeComment = b.comment;
       applyBookingFields(b, extractBookingFields(raw, this.clock.date), s.bookingsReportTime, 'report');
@@ -474,6 +490,12 @@ export class Engine {
 
   /** Highest event sequence number the hotel system has sent (to notice lost events). */
   private lastRawSeq: number | null = null;
+
+  /** How the booking report is paged, learned on the first read. */
+  private bookingPages: PageMemory = { style: null, quietUntil: 0 };
+  private bookingsRead: Promise<void> | null = null;
+  private lastReportSize = '';
+  private noSingleBooking = false;
 
   /** Hotel time when this program finished reading the day so far. */
   private startedAt: number | null = null;

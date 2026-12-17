@@ -249,7 +249,8 @@ export class Allocator {
         if (b && b.status !== 'staying') req.done = true;
         continue;
       }
-      if (req.toRoom && req.toRoom === from.id) {
+      // Already out of the room the notice was about (the closing moved them): a second move has no reason.
+      if ((req.toRoom && req.toRoom === from.id) || (!req.toRoom && req.fromRoom && req.fromRoom !== from.id)) {
         req.done = true;
         continue;
       }
@@ -300,7 +301,7 @@ export class Allocator {
       // the largest free room, step-free if possible, so the hotel can check them in whatever it was.
       await this.engine.lookupBooking(b);
       if (b.detailsKnown === false) {
-        const minRank = b.minRank ?? 1;
+        const minRank = Math.min(3, b.minRank ?? 1);
         const free = [...s.rooms.values()].filter((r) => TYPE_RANK[r.type] >= minRank && this.available(r, b, now));
         free.sort((x, y) => TYPE_RANK[y.type] - TYPE_RANK[x.type] || Number(y.floor === 1) - Number(x.floor === 1) || x.number - y.number);
         if (free[0]) {
@@ -332,6 +333,8 @@ export class Allocator {
   private async preassign(b: Booking, now: number, pressure: Pressure): Promise<void> {
     const s = this.engine.state;
     if (s.inflight.has(`assign:${b.id}`)) return;
+    // Without the booked type any choice is a guess; on arrival they get a room that fits any booking.
+    if (b.detailsKnown === false) return;
     const need = needOf(b);
     if (b.room) {
       const r = s.rooms.get(b.room);

@@ -28,7 +28,10 @@ export interface Notice {
 
 export interface MoveRequest {
   bookingId: string;
+  /** Only set when a person named the room; otherwise the allocator picks the best one. */
   toRoom: string | null;
+  /** Where the guest was when the move was asked for. */
+  fromRoom: string | null;
   reason: string;
   deadline: number | null;
   done: boolean;

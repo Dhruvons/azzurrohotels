@@ -25,7 +25,7 @@ Take-home task from Azzurro Hotels: "Run the hotel for a day". A program runs a 
 | `npm start` | Runs the autopilot against the real hotel API and opens the dashboard on http://localhost:4000. Start it BEFORE starting a practice day; it waits for the day by itself. |
 | `npm run check` | Checks the hotel key and each AI key with one tiny request |
 | `npm run demo -- --seed 6 --fast --no-ai --no-dashboard` | One simulated day against the local simulator, prints a score out of 100 |
-| `npm test` / `npm run typecheck` | 69 unit tests (vitest) / TypeScript for server and dashboard |
+| `npm test` / `npm run typecheck` | 85 unit tests (vitest) / TypeScript for server and dashboard |
 | `npm run ui:build` | Rebuilds the React dashboard from `web/` into `src/dashboard/app/` (committed, so `npm start` needs no build) |
 | `npm run ui` | Dashboard with hot reload on http://localhost:5173 while `npm start` runs |
 
@@ -45,6 +45,8 @@ index.ts -> Engine (src/engine/engine.ts)
   loops: events 1 s, rooms 2.5 s, booking report 15 s, status 8 s, planner 1 s
   HotelApi (src/api/client.ts): at most 4 requests per 1.15 s window (the limit is 5/s), guest-facing writes first,
            retries on timeouts, 429 and 5xx, keeps the hotel clock in sync
+  pages.ts: reads ALL pages of the booking report (the hotel sends 8 bookings per answer) and learns which paging
+            parameter works
   normalize.ts: turns whatever shape the API returns into Room / Booking / HotelEvent
   events.ts: applies events; events beat the stale hourly booking report; statuses never go backwards;
              a cancelled booking is never revived by an older "created" event
@@ -85,6 +87,9 @@ src/sim/: local simulator and scorer (seeds 1-9 average about 99/100 without AI)
 5. Notices: "empty and clean at 17:04 ... for one hour" closes and cleans the rooms and reopens them an hour later. "at HH:MM" counts as a deadline.
 6. Guests who left before the program started are logged as history, not as new errors.
 7. Room panel: "New door code" (lost key, door not opening, other) resets the lock and creates a new 4-digit code (`src/engine/locks.ts`, actions `new_door_code` and `show_door_code`).
+
+8. Practice day of 17 Dec, 9:14 PM scored 83/100. Cause of 6 of the 8 problems: only the first 8 bookings of the report were read, so later guests had no room type, step-free flag or comment. `src/api/pages.ts` now reads every page. Also: a guest moved out of a closed room is not moved a second time by the notice plan, and a booking whose double was refused is never offered a smaller room.
+9. Check at the start of the next day: the log line `Booking report: N bookings on P pages` must show clearly more than 8. If it still says 8, look at its `data` (the paging fields of the real answer) and fix `pages.ts`.
 
 These were tested with unit tests and the simulator, **not yet on a real practice day**. In the next log, check that there is no `waited more than 30` with free rooms, look for `Found the missing booking details` or `largest free room`, and check that comments such as "floor 3 or higher" were followed.
 

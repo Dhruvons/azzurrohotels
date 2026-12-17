@@ -52,6 +52,8 @@ export interface SimOptions {
   slow: number;
   noticeKind?: NoticeKind;
   timeFormat?: 'hhmm' | 'iso';
+  /** Bookings per page of the booking report. */
+  pageSize?: number;
 }
 
 export interface ScoreLine {
@@ -323,7 +325,12 @@ export class SimWorld {
       res = ok({
         rooms: [...this.rooms.values()].map((r) => ({ room: r.room, floor: r.floor, type: r.type, occupied_by: r.occupied_by, clean: r.clean, cleaner_inside: r.cleaner_inside })),
       });
-    } else if (route === 'GET /bookings') res = ok({ bookings: this.report.bookings });
+    } else if (route === 'GET /bookings') {
+      // Like the real system: 8 bookings per answer.
+      const size = this.opts.pageSize ?? 8;
+      const page = Math.max(1, Number(query.get('page') ?? 1) || 1);
+      res = ok({ bookings: this.report.bookings.slice((page - 1) * size, page * size) });
+    }
     else if (route === 'GET /events') {
       const after = Number(query.get('after') ?? 0) || 0;
       const list = this.events.filter((e) => e.event_id > after).slice(0, 50);

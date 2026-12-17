@@ -30,9 +30,10 @@ const union = (a: number[] | null, b: number[] | null): number[] | null => {
   return [...new Set([...(a ?? []), ...(b ?? [])])];
 };
 
-export function needOf(b: Pick<Booking, 'roomType' | 'stepFree' | 'children' | 'commentReq' | 'messageReq'>): Need {
+export function needOf(b: Pick<Booking, 'roomType' | 'stepFree' | 'children' | 'commentReq' | 'messageReq' | 'detailsKnown' | 'minRank'>): Need {
   const reqs = [b.commentReq, b.messageReq].filter((r): r is Requirements => !!r && r.affectsRoom);
-  const bookedRank = typeRank(b.roomType);
+  // While the booked type is unknown, a size the hotel has already refused must not be tried again.
+  const bookedRank = Math.max(typeRank(b.roomType), b.detailsKnown === false ? Math.min(3, b.minRank ?? 1) : 0);
   const minRank = Math.max(bookedRank, ...reqs.map((r) => typeRank(r.minType)));
   const wishStepFree = reqs.some((r) => r.stepFree);
   // The latest words win for floors: a message overrides the booking comment.

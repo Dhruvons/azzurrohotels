@@ -311,8 +311,11 @@ export class NoticeService {
             step('operator_task', `Move guest ${a.booking_id ?? '?'} (not found)`, 'manual');
             break;
           }
-          const to = canonicalRoom(a.to_room ?? null);
-          s.moveRequests.push({ bookingId: b.id, toRoom: to, reason: `notice: ${reason}`, deadline: n.deadline, done: false });
+          // A room the AI suggests is only its guess, so the allocator picks; a room named in the
+          // notice or by the duty manager is an order.
+          const suggested = canonicalRoom(a.to_room ?? null);
+          const to = suggested && `${n.text} ${n.history.join(' ')}`.includes(suggested) ? suggested : null;
+          s.moveRequests.push({ bookingId: b.id, toRoom: to, fromRoom: s.roomOfGuest(b)?.id ?? null, reason: `notice: ${reason}`, deadline: n.deadline, done: false });
           step('move_guest', `Move ${who(b)}${to ? ` to ${to}` : ''}`, 'pending', to ? [to] : [], b.id);
           break;
         }

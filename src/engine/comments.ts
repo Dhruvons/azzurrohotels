@@ -1,7 +1,7 @@
 import { canonicalRoom } from '../api/normalize.js';
 import { COMMENT_SYSTEM, type RequirementsJson, RequirementsSchema } from '../ai/prompts.js';
 import { requirementsFromTextRules } from '../ai/rules.js';
-import { formatClock } from '../domain/time.js';
+import { DAY_END, formatClock } from '../domain/time.js';
 import { type Booking, NO_REQUIREMENTS, type Requirements, type RoomType, typeRank } from '../domain/types.js';
 import type { Engine } from './engine.js';
 import { who } from './events.js';
@@ -74,7 +74,9 @@ export class CommentService {
     try {
       while (this.queue.length) {
         const now = this.engine.now();
-        this.queue.sort((a, c) => this.engine.allocator.needTime(a, now) - this.engine.allocator.needTime(c, now));
+        // Guests already in a room come last: their comment only matters if they have to move.
+        const order = (x: Booking) => (x.status === 'expected' || this.engine.state.isWaiting(x) ? this.engine.allocator.needTime(x, now) : DAY_END * 2);
+        this.queue.sort((a, c) => order(a) - order(c));
         const b = this.queue.shift()!;
         await this.askAi(b);
         await new Promise((r) => setTimeout(r, 1200));
