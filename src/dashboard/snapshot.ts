@@ -19,6 +19,7 @@ export function snapshot(engine: Engine) {
       const held = s.heldBy(r.id);
       const blk = s.blocks.get(r.id);
       const since = s.dirtySince.get(r.id) ?? null;
+      const door = s.doorCodes.get(r.id);
       return {
         id: r.id,
         floor: r.floor,
@@ -38,6 +39,8 @@ export function snapshot(engine: Engine) {
         repairing: activeRepairs.some((j) => j.room === r.id),
         repairQueued: s.repairJobs.some((j) => j.room === r.id && j.status === 'queued'),
         qa: qaLatest.get(r.id) ?? null,
+        // The code itself is only sent when reception asks for it (show_door_code).
+        door: door ? { createdAt: formatClock(door.createdAt), reason: door.reason, version: door.version } : null,
       };
     });
 

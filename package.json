@@ -9,21 +9,32 @@
   },
   "scripts": {
     "start": "tsx src/index.ts",
+    "ui": "vite",
+    "ui:build": "vite build",
     "check": "tsx scripts/check.ts",
     "probe": "tsx scripts/probe.ts",
     "cli": "tsx scripts/cli.ts",
     "sim": "tsx src/sim/server.ts",
     "demo": "tsx scripts/demo.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web"
   },
   "dependencies": {
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
     "@types/node": "^22.10.0",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "lucide-react": "^1.94.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
+    "vite": "^6.4.6",
     "vitest": "^2.1.8"
   }
 }

@@ -14,6 +14,7 @@ export function parseDeadline(text: string, now: number): number | null {
   // so it is only used when nothing else is given.
   const m =
     t.match(/\b(?:by|before|no later than|not later than|deadline(?: is)?:?|at the latest|latest by)\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon|midday)/) ??
+    t.match(/\bat\s+(\d{1,2}[:.]\d{2}\s*(?:am|pm|a\.m\.|p\.m\.)?|\d{1,2}\s*(?:am|pm)|noon|midday)/) ??
     t.match(/\b(?:until|till)\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon|midday)/);
   if (m) {
     if (/noon|midday/.test(m[1])) return 720;
@@ -48,12 +49,19 @@ export function noticePlanRules(text: string, now: number, state: HotelState): N
     if (f) floors.add(f);
   }
   const untilM = text.match(/\buntil\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?)/i);
-  const until = untilM ? formatClock(parseClock(untilM[1].replace('.', ':'))) : null;
+  let until = untilM ? formatClock(parseClock(untilM[1].replace('.', ':'))) : null;
+  // "... at 17:04 and stay that way for one hour" -> closed until 18:04
+  const dur = t.match(/\bfor\s+(an?|one|two|three|four|half an?|\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)\b/);
+  if (!until && dur) {
+    const n = /half/.test(dur[1]) ? 0.5 : (WORD_NUM[dur[1]] ?? Number(dur[1]));
+    const from = parseDeadline(text, now);
+    if (from !== null && Number.isFinite(n)) until = formatClock(from + (/^h/.test(dur[2]) ? n * 60 : n));
+  }
   const sentences = text.split(/(?<=[.!?])\s+/);
   const reason = sentences[0].slice(0, 200);
   const sentenceWith = (rs: string[]) => (sentences.find((x) => rs.some((r) => x.includes(r))) ?? reason).slice(0, 200);
   const hazard =
-    /(leak|flood|burst|water damage|no (hot )?water|power (cut|out|failure)|no power|no electricity|outage|fire|smoke|gas|unsafe|danger|closed|close |out of (order|service|use)|cannot be used|can'?t be used|unusable|not (be )?usable|not available|unavailable|evacuat|must be (empty|vacated|cleared)|vacate|pest|bed ?bugs|mould|mold|asbestos|inspection|maintenance work|renovation|painting|blocked)/.test(
+    /(leak|flood|burst|water damage|no (hot )?water|power (cut|out|failure)|no power|no electricity|outage|fire|smoke|gas|unsafe|danger|closed|close |out of (order|service|use)|cannot be used|can'?t be used|unusable|not (be )?usable|not available|unavailable|evacuat|must be (empty|vacated|cleared)|vacate|pest|bed ?bugs|mould|mold|asbestos|inspection|inspector|maintenance work|renovation|painting|blocked)/.test(
       t,
     );
   const moveOut =
@@ -63,6 +71,10 @@ export function noticePlanRules(text: string, now: number, state: HotelState): N
   if (closing) {
     // Named rooms win over a floor mentioned as context ("floor 2: rooms 203-205").
     actions.push({ type: 'close_rooms', rooms, floors: rooms.length ? [] : [...floors], move_guests_out: moveOut, allow_cleaning: !noEntry, until, reason: sentenceWith(rooms) });
+    // "empty and clean" / "ready": moving guests out leaves rooms dirty, so clean them for the deadline too.
+    if (!noEntry && /\b(clean|ready|prepared|spotless)\b/.test(t)) {
+      actions.push({ type: 'clean_rooms', rooms, floors: rooms.length ? [] : [...floors], reason: sentenceWith(rooms) });
+    }
   }
   if (/cleaner/.test(t) && /(sick|ill\b|went home|gone home|left|unavailable|off\b|absent|only (one|1)|one cleaner|1 cleaner|short)/.test(t)) {
     // "only one cleaner" / "down to 1 cleaner" say the new number; "one of our two cleaners is sick" means one fewer.
@@ -251,10 +263,18 @@ export class NoticeService {
           step('set_repair_staff', `Repair staff: ${c}${s.repairStaffUntil !== null ? ` until ${formatClock(s.repairStaffUntil)}` : ''}`, 'done');
           break;
         }
-        case 'clean_rooms':
-          for (const r of rooms) s.forceClean.set(r, { reason: `notice: ${reason}`, deadline: n.deadline, since: now });
-          step('clean_rooms', `Clean ${rooms.join(', ')} before ${formatClock(n.deadline)}`, rooms.length ? 'pending' : 'manual', rooms);
+        case 'clean_rooms': {
+          // "Clean again" means a fresh clean; otherwise a room that is already clean and empty is fine.
+          const again = /\b(again|re-?clean|deep|disinfect|sanitis|sanitiz|thorough)/i.test(`${reason} ${n.text}`);
+          const already: string[] = [];
+          for (const r of rooms) {
+            const room = s.rooms.get(r);
+            if (!again && room && room.clean && !room.occupiedBy && !room.cleanerInside) already.push(r);
+            else s.forceClean.set(r, { reason: `notice: ${reason}`, deadline: n.deadline, since: now });
+          }
+          step('clean_rooms', `Clean ${rooms.join(', ')} before ${formatClock(n.deadline)}`, rooms.length ? 'pending' : 'manual', rooms, null, already.length ? `clean at notice: ${already.join(',')}` : '');
           break;
+        }
         case 'repair_rooms':
           for (const r of rooms) eng.maintenance.enqueue(r, `notice: ${reason}`, now, false, `notice ${n.id}`, n.deadline ?? undefined);
           step('repair_rooms', `Repair visit to ${rooms.join(', ')}`, rooms.length ? 'pending' : 'manual', rooms);
@@ -340,7 +360,11 @@ export class NoticeService {
           return !s.heldBy(id, undefined, st.detail === 'evacuate');
         });
       case 'clean_rooms':
-        return st.rooms.every((id) => (s.lastCleanedAt.get(id) ?? -1) >= n.receivedAt && !!s.rooms.get(id)?.clean);
+        return st.rooms.every((id) => {
+          const r = s.rooms.get(id);
+          if (!r || !r.clean || r.occupiedBy || r.cleanerInside) return false;
+          return (s.lastCleanedAt.get(id) ?? -1) >= n.receivedAt || st.detail.includes(id);
+        });
       case 'repair_rooms':
         return st.rooms.every((id) => !s.repairJobs.some((j) => j.room === id && j.source === `notice ${n.id}` && j.status !== 'done'));
       case 'reserve_rooms':

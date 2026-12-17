@@ -21,6 +21,7 @@ const STATUS_RANK: Record<BookingStatus, number> = { expected: 0, staying: 1, de
  */
 export function applyBookingFields(b: Booking, fields: BookingFields, at: number, source: 'event' | 'report'): string[] {
   const changed: string[] = [];
+  if (fields.roomType) b.detailsKnown = true;
   for (const [k, v] of Object.entries(fields) as [keyof BookingFields, unknown][]) {
     if (source === 'report') {
       if (b.fieldUpdatedAt[k] !== undefined) continue;
@@ -68,7 +69,10 @@ export function extractChanges(d: Record<string, any>): Record<string, any> {
 function bookingFrom(engine: Engine, d: Record<string, any>): Booking | undefined {
   const apiId = bookingIdOf(d);
   if (apiId === null) return undefined;
-  return engine.state.ensureBooking(String(apiId), apiId);
+  const b = engine.state.ensureBooking(String(apiId), apiId);
+  // The old system sometimes loses a "booking created" event. Ask for the details straight away.
+  if (b.detailsKnown === false && !engine.state.catchingUp) void engine.lookupBooking(b);
+  return b;
 }
 
 export function applyEvent(engine: Engine, e: HotelEvent, replay: boolean): void {
@@ -83,7 +87,10 @@ export function applyEvent(engine: Engine, e: HotelEvent, replay: boolean): void
       const apiId = bookingIdOf(raw) ?? bookingIdOf(d);
       if (apiId === null) return;
       const b = state.ensureBooking(String(apiId), apiId);
-      applyBookingFields(b, extractBookingFields(raw, engine.clock.date), at, 'event');
+      const fields = extractBookingFields(raw, engine.clock.date);
+      // If its cancellation was already seen, a "created" event must not bring the booking back.
+      if (b.status === 'cancelled') delete fields.status;
+      applyBookingFields(b, fields, at, 'event');
       b.createdAt ??= at;
       say(
         'info',
@@ -98,7 +105,9 @@ export function applyEvent(engine: Engine, e: HotelEvent, replay: boolean): void
       const b = bookingFrom(engine, d);
       if (!b) return;
       const changes = extractChanges(d);
-      const changed = applyBookingFields(b, extractBookingFields(changes, engine.clock.date), at, 'event');
+      const fields = extractBookingFields(changes, engine.clock.date);
+      if (b.status === 'cancelled' && fields.status && fields.status !== 'cancelled') delete fields.status;
+      const changed = applyBookingFields(b, fields, at, 'event');
       if (!changed.length) return;
       say('info', `Booking ${who(b)} changed: ${changed.map((k) => `${k}=${JSON.stringify((b as any)[k])}`).join(', ')}`);
       if (changed.includes('comment') && !replay) engine.comments.analyze(b);

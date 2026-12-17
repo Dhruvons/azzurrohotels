@@ -21,6 +21,7 @@ import { Allocator } from './allocator.js';
 import { CommentService } from './comments.js';
 import { applyBookingFields, applyEvent, who } from './events.js';
 import { Housekeeping } from './housekeeping.js';
+import { DoorLocks } from './locks.js';
 import { Maintenance } from './maintenance.js';
 import { MessageService } from './messages.js';
 import { NoticeService } from './notices.js';
@@ -55,6 +56,7 @@ export class Engine {
   messages!: MessageService;
   notices!: NoticeService;
   comments!: CommentService;
+  locks!: DoorLocks;
   qa!: InspectionService;
   phase: Phase = 'starting';
   statusText = '';
@@ -101,6 +103,7 @@ export class Engine {
     this.messages = new MessageService(this);
     this.notices = new NoticeService(this);
     this.comments = new CommentService(this);
+    this.locks = new DoorLocks(this);
     const previous = this.qa;
     this.qa = new InspectionService(this);
     if (previous) for (const fn of previous['notifiers'] as ((...a: any[]) => void)[]) this.qa.onNotify(fn);
@@ -235,13 +238,28 @@ export class Engine {
     for (let page = 0; page < 60; page++) {
       const res = await this.api.get(`/events?after=${encodeURIComponent(String(this.state.cursor))}`, replay ? 1 : 2);
       if (!res.ok) break;
-      const events = asArray(res.data, 'events', 'items', 'data', 'results')
-        .map(normalizeEvent)
-        .filter((e): e is HotelEvent => !!e);
+      const raw = asArray(res.data, 'events', 'items', 'data', 'results');
+      // The hotel numbers its events; a gap means some were lost. Bookings may be among them,
+      // so re-read the booking report.
+      const seqs = raw.map((r: any) => Number(r?.seq)).filter((n: number) => Number.isFinite(n)).sort((a: number, c: number) => a - c);
+      let gap = false;
+      for (const n of seqs) {
+        if (this.lastRawSeq !== null && n > this.lastRawSeq + 1) gap = true;
+        if (this.lastRawSeq === null || n > this.lastRawSeq) this.lastRawSeq = n;
+      }
+      if (gap && !this.state.catchingUp) {
+        this.log.debug('The hotel system skipped some events - re-reading the booking report');
+        void this.syncBookings();
+      }
+      const events = raw.map(normalizeEvent).filter((e): e is HotelEvent => !!e);
+      const next = nextCursor(res.data, events, this.state.cursor);
+      // Apply in the order things happened, even if the old system sends them shuffled.
+      events.sort((a, b) => (a.seq !== null && b.seq !== null ? a.seq - b.seq : (a.at ?? 0) - (b.at ?? 0)));
       if (events.length && !this.store.bound) this.bindStore(events[0]);
       for (const e of events) {
         if (this.state.seenEvents.has(e.id)) continue;
         this.state.seenEvents.add(e.id);
+        this.log.debug(`event ${e.id} ${e.type}`, raw.find((r: any) => String(r?.event_id ?? r?.id) === e.id));
         try {
           applyEvent(this, e, replay);
         } catch (err) {
@@ -249,7 +267,6 @@ export class Engine {
         }
         total++;
       }
-      const next = nextCursor(res.data, events, this.state.cursor);
       const advanced = String(next) !== String(this.state.cursor);
       this.state.cursor = next;
       if (events.length < 50 || !advanced) break;
@@ -261,7 +278,9 @@ export class Engine {
     const digest = createHash('sha1').update(JSON.stringify(first.data ?? {})).digest('hex').slice(0, 12);
     const fp = `${first.id}|${first.type}|${first.at ?? ''}|${digest}`;
     this.state.firstEventFingerprint = fp;
-    const { replied, repairs, resumed } = this.store.bind(fp);
+    const { replied, repairs, doorCodes, resumed } = this.store.bind(fp);
+    for (const d of doorCodes) if (!this.state.doorCodes.has(d.room)) this.state.doorCodes.set(d.room, d);
+    if (this.state.doorCodes.size) this.store.saveDoorCodes(this.state.doorCodes.values());
     if (resumed) {
       this.restoredReplies = replied;
       if (!this.state.repairJobs.length && repairs.length) this.state.repairJobs.push(...repairs);
@@ -296,8 +315,34 @@ export class Engine {
       if (prev) Object.assign(prev, r);
       else s.rooms.set(r.id, r);
     }
+    this.locks.sync();
     s.roomsSyncedAtReal = Date.now();
     s.roomsSyncedHotel = now;
+  }
+
+  /**
+   * Fetches a booking we only know by its number (its "created" event went missing): first the
+   * single booking, then the booking report. Until it is found the allocator gives the guest the
+   * largest free room, so any booking type fits.
+   */
+  async lookupBooking(b: Booking): Promise<void> {
+    const s = this.state;
+    if (b.detailsKnown || s.onCooldown(`lookup:${b.id}`)) return;
+    s.setCooldown(`lookup:${b.id}`, 15000);
+    const one = await this.api.get(`/bookings/${encodeURIComponent(String(b.apiId))}`, 0);
+    if (one.ok && one.data && typeof one.data === 'object') {
+      const o = one.data as Record<string, any>;
+      const raw = o.booking ?? o.data ?? o;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) applyBookingFields(b, extractBookingFields(raw, this.clock.date), this.now(), 'event');
+    }
+    if (b.detailsKnown === false) await this.syncBookings();
+    if (b.detailsKnown) {
+      this.act('info', `Found the missing booking details for ${who(b)}: ${b.roomType}${b.comment ? `, comment "${b.comment}"` : ''}`);
+      if (b.comment) this.comments.analyze(b);
+    } else if (!s.onCooldown(`lookupwarn:${b.id}`)) {
+      s.setCooldown(`lookupwarn:${b.id}`, 60000);
+      this.act('warn', `The hotel system has no details for booking ${b.id} yet - if the guest arrives first they get the largest free room, so any booking fits`);
+    }
   }
 
   async syncBookings(): Promise<void> {
@@ -350,6 +395,12 @@ export class Engine {
       if (!this.state.isWaiting(b)) continue;
       if (now - (b.arrivedAt ?? now) > 35) {
         b.lostAt = now;
+        const arrived = b.arrivedAt ?? now;
+        if (this.startedAt !== null && arrived + 35 <= this.startedAt) {
+          // Happened before this program was running - report it as history, not as a new failure.
+          this.act('warn', `Before the autopilot started: ${who(b)} arrived at ${formatClock(arrived)}, got no room and left`);
+          continue;
+        }
         this.act('error', `${who(b)} waited more than 30 minutes without a room and left`);
         this.state.alert(now, `${who(b)} left without a room`, 'critical');
       }
@@ -421,14 +472,21 @@ export class Engine {
     return false;
   }
 
+  /** Highest event sequence number the hotel system has sent (to notice lost events). */
+  private lastRawSeq: number | null = null;
+
+  /** Hotel time when this program finished reading the day so far. */
+  private startedAt: number | null = null;
+
   private async catchUp(): Promise<void> {
     const s = this.state;
     s.catchingUp = true;
     this.log.info('Reading what has happened today so far…');
+    await this.syncBookings();
     const n = await this.pollEvents(true);
     await this.syncRooms();
-    await this.syncBookings();
     s.catchingUp = false;
+    this.startedAt = this.now();
     if (this.restoredReplies) {
       for (const m of s.messages.values()) {
         if (this.restoredReplies.has(m.id)) {

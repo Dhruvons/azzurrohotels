@@ -9,7 +9,7 @@ import {
   roomCost,
 } from '../domain/suitability.js';
 import { DAY_END, formatClock } from '../domain/time.js';
-import { type Booking, RANK_TYPE, type Room, type RoomType } from '../domain/types.js';
+import { type Booking, RANK_TYPE, type Room, type RoomType, TYPE_RANK } from '../domain/types.js';
 import type { Engine } from './engine.js';
 import { who } from './events.js';
 
@@ -53,6 +53,7 @@ export class Allocator {
     if (s.isBlocked(room.id, now) || s.reserved.has(room.id)) return false;
     if (s.heldBy(room.id, forBooking ?? undefined)) return false;
     if (forBooking && s.onCooldown(`room:${forBooking.id}:${room.id}`)) return false;
+    if (forBooking?.rejectedRooms?.includes(room.id)) return false;
     if (this.engine.cfg.qa.gateRooms && !this.engine.qa.roomReleased(room.id)) return false;
     return true;
   }
@@ -274,14 +275,38 @@ export class Allocator {
     if (b.room) {
       const r = s.rooms.get(b.room);
       if (r && this.available(r, b, now) && hardViolations(r, needOf(b), 2).length === 0) {
-        // The room is ready, so the hotel system should check them in by itself. Only if the
-        // room list still shows it empty well after arrival do we confirm the assignment again.
-        const syncedAfter = s.roomsSyncedHotel !== null && s.roomsSyncedHotel > (b.arrivedAt ?? now) + 2;
-        if (waited >= 4 && syncedAfter && !s.onCooldown(`nudge:${b.id}`)) {
-          s.setCooldown(`nudge:${b.id}`, 8000);
+        // The room is ready, so the hotel system should check them in by itself. If the room list
+        // still shows it empty well after arrival, the hotel did not accept the room for this
+        // booking (usually it is too small): confirm once, then give up on that room.
+        const since = Math.max(b.arrivedAt ?? now, b.fieldUpdatedAt.room ?? 0);
+        const syncedAfter = s.roomsSyncedHotel !== null && s.roomsSyncedHotel > since + 2;
+        const nudged = s.nudged.get(b.id) === r.id;
+        if (waited >= 4 && syncedAfter && (nudged || b.detailsKnown === false)) {
+          (b.rejectedRooms ??= []).push(r.id);
+          if (b.detailsKnown === false) b.minRank = Math.max(b.minRank ?? 1, TYPE_RANK[r.type] + 1);
+          b.room = null;
+          s.nudged.delete(b.id);
+          this.engine.act('warn', `The hotel did not check ${who(b)} into room ${r.id} - it probably does not fit the booking. Trying another room.`);
+        } else if (waited >= 4 && syncedAfter && !s.onCooldown(`nudge:${b.id}`)) {
+          s.setCooldown(`nudge:${b.id}`, 4000);
+          s.nudged.set(b.id, r.id);
           await this.engine.assign(b, r, 'room was ready; confirming check-in', 'arrival');
         }
         return;
+      }
+    }
+    if (b.detailsKnown === false) {
+      // We do not know what they booked (the hotel lost the event). Ask again, and meanwhile give
+      // the largest free room, step-free if possible, so the hotel can check them in whatever it was.
+      await this.engine.lookupBooking(b);
+      if (b.detailsKnown === false) {
+        const minRank = b.minRank ?? 1;
+        const free = [...s.rooms.values()].filter((r) => TYPE_RANK[r.type] >= minRank && this.available(r, b, now));
+        free.sort((x, y) => TYPE_RANK[y.type] - TYPE_RANK[x.type] || Number(y.floor === 1) - Number(x.floor === 1) || x.number - y.number);
+        if (free[0]) {
+          await this.engine.assign(b, free[0], `booking details missing in the hotel system - largest free room (${free[0].type}) so any booking fits`, 'arrival');
+          return;
+        }
       }
     }
     if (this.engine.comments.pending(b) && waited < 4) return;

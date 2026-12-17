@@ -39,6 +39,7 @@ describe('normalising hotel answers', () => {
     expect(e).toMatchObject({ id: '7', seq: 7, type: 'guest.arrived', at: 552 });
     expect(nextCursor({ next: 12 }, [e], 0)).toBe(12);
     expect(nextCursor({}, [e], 0)).toBe(7);
+    expect(normalizeEvent({ event_id: 'E12', type: 'notice', occurred_at: '13:00', data: {} })!.seq).toBe(12);
   });
 
   it('reads /status', () => {

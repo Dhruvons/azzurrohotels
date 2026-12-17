@@ -1,18 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RepairJob } from '../domain/types.js';
+import type { DoorCode } from './locks.js';
 
 interface StoreData {
   fingerprint: string;
   replied: string[];
   repairs: RepairJob[];
+  doorCodes?: DoorCode[];
   savedAt: string;
 }
 
 /**
  * Crash safety. If the program is restarted in the middle of a day (for example after a code
  * change), it replays the day's events; this file stops it from answering a message twice or
- * forgetting a queued repair. The day is recognised by its first event.
+ * forgetting a queued repair or a door code. The day is recognised by its first event.
  */
 export class RuntimeStore {
   private readonly file: string;
@@ -28,7 +30,7 @@ export class RuntimeStore {
     return !!this.data.fingerprint;
   }
 
-  bind(fingerprint: string): { replied: Set<string>; repairs: RepairJob[]; resumed: boolean } {
+  bind(fingerprint: string): { replied: Set<string>; repairs: RepairJob[]; doorCodes: DoorCode[]; resumed: boolean } {
     let loaded: StoreData | null = null;
     try {
       loaded = JSON.parse(fs.readFileSync(this.file, 'utf8')) as StoreData;
@@ -39,7 +41,7 @@ export class RuntimeStore {
     const fresh = !!loaded?.savedAt && Date.now() - Date.parse(loaded.savedAt) < 2 * 60 * 60 * 1000;
     const resumed = !!loaded && fresh && !!fingerprint && loaded.fingerprint === fingerprint;
     this.data = resumed ? loaded! : { fingerprint, replied: [], repairs: [], savedAt: '' };
-    return { replied: new Set(this.data.replied), repairs: this.data.repairs ?? [], resumed };
+    return { replied: new Set(this.data.replied), repairs: this.data.repairs ?? [], doorCodes: this.data.doorCodes ?? [], resumed };
   }
 
   markReplied(id: string): void {
@@ -49,6 +51,11 @@ export class RuntimeStore {
 
   saveRepairs(jobs: RepairJob[]): void {
     this.data.repairs = jobs.map((j) => ({ ...j }));
+    this.schedule();
+  }
+
+  saveDoorCodes(codes: Iterable<DoorCode>): void {
+    this.data.doorCodes = [...codes].map((d) => ({ ...d }));
     this.schedule();
   }
 

@@ -68,23 +68,34 @@ function findTime(t: string): number | null {
   return parseClock(m[0].replace('.', ':'));
 }
 
+// A few words in Spanish, French, German and Italian, so the most important messages are still
+// recognised when no AI is available.
+const F_SAFETY =
+  /(herid[oa]s?|sangr(e|ando)|incendio|\bfuego\b|\bhumo\b|olor a gas|me ca[ií]|se cay[oó]|bless[ée]|saigne|incendie|\bfeu\b|fum[ée]e|odeur de gaz|(suis|est|sont) tomb[ée]|verletzt|\bblut|feuer|rauch|gasgeruch|gest[üu]rzt|ferit[oa]|sanguin|\bfumo\b|odore di gas|cadut[oa])/;
+const F_REFUND =
+  /(reembolso|devoluci[oó]n|mi dinero|cobrad[oa] dos veces|rembours\w*|mon argent|deux fois factur|r[üu]ckerstattung|geld zur[üu]ck|doppelt berechnet|rimbors\w*|i miei soldi|addebitat[oa] due volte)/;
+const F_NOISE = /(\bruido|gritos|m[uú]sica (muy )?alta|\bbruit|bruyant|tapage|l[äa]rm|zu laut|sehr laut|\brumore|rumoros)/;
+const F_FAULT =
+  /(no funciona|no sirve|est[aá] rot[oa]|\broto\b|\brota\b|aver[ií]a|\bducha\b|agua caliente|sin agua|aire acondicionado|calefacci[oó]n|no hay luz|ne (marche|fonctionne) (plus|pas)|en panne|cass[ée]|\bdouche\b|eau chaude|climatisation|chauffage|funktioniert nicht|kaputt|defekt|dusche|warmwasser|kein wasser|klimaanlage|heizung|non funziona|\brott[oa]\b|guast[oa]|\bdoccia\b|acqua calda|aria condizionata|riscaldamento)/;
+
 export function classifyMessageRules(text: string): RuleTriage {
   const raw = norm(text);
   const t = raw.replace(SAFETY_NEGATIVE, ' ');
   const topics = new Set<Topic>();
-  const safety = SAFETY.test(t);
-  const refund = REFUND.test(raw);
+  const safety = SAFETY.test(t) || F_SAFETY.test(t);
+  const refund = REFUND.test(raw) || F_REFUND.test(raw);
   if (safety) topics.add('safety');
   if (refund) topics.add('refund');
-  if (NOISE.test(raw)) topics.add('noise');
+  if (NOISE.test(raw) || F_NOISE.test(raw)) topics.add('noise');
   if (LATE.test(raw)) topics.add('late_arrival');
   if (EARLY.test(raw)) topics.add('early_checkin');
   if (LOST.test(raw)) topics.add('lost_property');
-  const roomProblem = ROOM_PROBLEM.test(raw) || FAULT_RE.test(raw);
+  const foreignFault = F_FAULT.test(raw);
+  const roomProblem = ROOM_PROBLEM.test(raw) || FAULT_RE.test(raw) || foreignFault;
   if (roomProblem && !(topics.has('noise') && !REPAIR.test(raw) && !FAULT_RE.test(raw) && /\b(loud|noise|noisy|music|party)\b/.test(raw) && !/\b(dirty|broken|stain|smell)\b/.test(raw))) {
     topics.add('room_problem');
   }
-  const needsRepair = (REPAIR.test(raw) || FAULT_RE.test(raw)) && (topics.has('room_problem') || safety);
+  const needsRepair = (REPAIR.test(raw) || FAULT_RE.test(raw) || foreignFault) && (topics.has('room_problem') || safety);
   if (needsRepair) topics.add('room_problem');
   if (INFO_QUESTION.test(raw) || (topics.size === 0 && QUESTION_WORDS.test(raw))) topics.add('question');
   if (topics.size === 0) topics.add('question');
@@ -141,9 +152,17 @@ export function requirementsFromTextRules(text: string, booked: { roomType: Room
       if (m) {
         const v = m[1] ?? m[2];
         const f = words[v] ?? Number(v);
+        // "floor 3 or higher", "3rd floor or above", "not below the third floor" -> floors 3 and 4;
+        // "floor 2 or lower", "no higher than the second floor" -> floors 1 and 2.
+        const up = /\b(or (higher|above|up|more)|and (higher|above|up)|or any higher|at least|not below|no lower than|minimum|min\.?)\b/.test(t) || /\babove (the )?(floor|(first|second|third|1st|2nd|3rd) floor)/.test(t);
+        const down = /\b(or (lower|below|less)|and (lower|below)|at most|not above|no higher than|maximum|max\.?)\b/.test(t);
+        const above = /\babove (the )?(floor (one|two|three|[1-3])|(first|second|third|1st|2nd|3rd) floor)\b/.test(t) && !/\bor above\b/.test(t);
         if (f >= 1 && f <= 4) {
-          r.allowedFloors = [f];
-          notes.push(`floor ${f}`);
+          if (above) r.allowedFloors = [1, 2, 3, 4].filter((x) => x > f);
+          else if (up) r.allowedFloors = [1, 2, 3, 4].filter((x) => x >= f);
+          else if (down) r.allowedFloors = [1, 2, 3, 4].filter((x) => x <= f);
+          else r.allowedFloors = [f];
+          notes.push(r.allowedFloors.length > 1 ? `floor ${r.allowedFloors.join(' or ')}` : `floor ${f}`);
         }
       }
     }

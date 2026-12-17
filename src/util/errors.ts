@@ -116,7 +116,7 @@ export function explainAiFailure(o: {
   timeoutMs?: number;
   networkError?: unknown;
 }): { message: string; kind: AiFailureKind } {
-  const said = o.serverMessage ? `: ${o.serverMessage.slice(0, 200)}` : '';
+  const said = o.serverMessage ? `: ${o.serverMessage.replace(/ in organization `[^`]*`/, '').slice(0, 260)}` : '';
   if (o.networkError !== undefined) return { kind: 'network', message: `could not connect to ${o.label}: ${networkCause(o.networkError)}` };
   if (o.timeoutMs) return { kind: 'timeout', message: `${o.label} did not answer within ${Math.round(o.timeoutMs / 1000)} seconds` };
   const code = httpLabel(o.status);

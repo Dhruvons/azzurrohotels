@@ -80,6 +80,12 @@ export interface Booking {
   messageReq: Requirements | null;
   /** Hotel minute at which an event last set each field (newer than the hourly report). */
   fieldUpdatedAt: Record<string, number>;
+  /** False until the hotel system has told us the booking's room type (its events can go missing). */
+  detailsKnown?: boolean;
+  /** Rooms the hotel accepted but did not check this guest into, so they do not fit the booking. */
+  rejectedRooms?: string[];
+  /** Smallest room size to try for a booking whose details are unknown (1 single, 2 double, 3 family). */
+  minRank?: number;
   /** Arrival time a guest told us in a message (early check-in / late arrival). */
   expectedArrivalOverride: number | null;
   createdAt: number | null;

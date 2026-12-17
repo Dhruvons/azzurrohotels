@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { extractJson, LlmClient, pickGeminiModel } from '../src/ai/llm.js';
+import { extractJson, LlmClient, pickGeminiModel, rankGeminiModels, suggestedModel } from '../src/ai/llm.js';
 import { TriageSchema } from '../src/ai/prompts.js';
 import { classifyMessageRules } from '../src/ai/rules.js';
 import type { AiConfig } from '../src/config.js';
@@ -116,13 +116,92 @@ describe('AI providers', () => {
     const ai = new LlmClient(provider('Gemini', 'auto'), [provider('Gemini', 'auto')], f as unknown as typeof fetch);
     const [r] = await ai.check();
     expect(r.ok).toBe(true);
-    expect(r.model).toBe('gemini-2.5-flash');
+    expect(r.model).toBe('gemini-3.5-flash-lite');
     expect(String(f.mock.calls.at(-1)?.[0])).toContain('aiplatform.googleapis.com');
   });
 
-  it('chooses the newest stable flash model', () => {
-    expect(pickGeminiModel(['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'])).toBe('gemini-2.5-flash');
-    expect(pickGeminiModel(['gemini-2.5-flash', 'gemini-3-flash'])).toBe('gemini-3-flash');
+  it('prefers fast stable lite models, previews and "-latest" aliases last', () => {
+    expect(pickGeminiModel(['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro'])).toBe('gemini-2.5-flash-lite');
+    expect(pickGeminiModel(['gemini-3-flash-preview', 'gemini-2.5-flash'])).toBe('gemini-2.5-flash');
+    expect(rankGeminiModels(['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3-flash-preview'])).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+    ]);
+  });
+
+  it("follows Google's hint when a model is retired", async () => {
+    const f = vi.fn(async (url: string) => {
+      if (url.includes('/models?')) return json({ models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }] });
+      if (url.includes('gemini-2.5-flash:'))
+        return json({ error: { message: 'This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.5-flash-lite for the latest features.' } }, 404);
+      return json({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] });
+    });
+    const ai = new LlmClient(provider('Gemini', 'auto'), [provider('Gemini', 'auto')], f as unknown as typeof fetch);
+    const [r] = await ai.check();
+    expect(r.ok).toBe(true);
+    expect(r.model).toBe('gemini-3.5-flash-lite');
+    expect(suggestedModel('Please update your code to use models/gemini-3.5-flash-lite for the latest features')).toBe('gemini-3.5-flash-lite');
+    expect(suggestedModel('Please use models/gemini-3.5-flash-lite.')).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('learns a per-minute limit from a 429 and spreads later calls out', async () => {
+    let call = 0;
+    const f = vi.fn(async (url: string) => {
+      call++;
+      if (url.includes('groq') && call === 1)
+        return json({ error: { message: 'Rate limit reached for model `x` in organization `o` on tokens per minute (TPM): Limit 2000, Used 1900, Requested 900. Please try again in 2.5s.' } }, 429);
+      if (url.includes('groq')) return openaiAnswer('{"topics":["noise"]}');
+      return json({ candidates: [{ content: { parts: [{ text: '{"topics":["question"]}' }] } }] });
+    });
+    const ai = new LlmClient(provider('Groq'), [provider('Groq'), provider('Gemini', 'gemini-3.5-flash-lite')], f as unknown as typeof fetch);
+    ai.providers[1].resolved = true;
+    expect((await ai.json({ label: 'message', system: 's json', user: 'u', schema: TriageSchema })).topics).toEqual(['question']);
+    expect(ai.providers[0].tpmLimit).toBe(2000);
+    expect(ai.providers[0].coolUntil - Date.now()).toBeLessThanOrEqual(3000);
+  });
+
+  it('recovers when Groq rejects an answer as invalid JSON', async () => {
+    let call = 0;
+    const f = vi.fn(async (_u: string, init: RequestInit) => {
+      call++;
+      const body = JSON.parse(String(init.body));
+      if (call === 1) return json({ error: { message: 'Failed to validate JSON.', code: 'json_validate_failed', failed_generation: 'Here: {"topics": ["noise"]} thanks' } }, 400);
+      if (call === 2) return json({ error: { message: 'Failed to validate JSON. Please adjust your prompt.', code: 'json_validate_failed' } }, 400);
+      expect(body.response_format).toBeUndefined();
+      return openaiAnswer('```json\n{"topics": ["question"]}\n```');
+    });
+    const ai = new LlmClient(provider('Groq'), [provider('Groq')], f as unknown as typeof fetch);
+    expect((await ai.json({ label: 'message', system: 's json', user: 'u', schema: TriageSchema })).topics).toEqual(['noise']);
+    expect((await ai.json({ label: 'message', system: 's json', user: 'u', schema: TriageSchema })).topics).toEqual(['question']);
+  });
+
+  it('gives reasoning models room to think and reads past their thinking', async () => {
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/models')) return json({ data: [{ id: 'openai/gpt-oss-120b' }] });
+      const body = JSON.parse(String(init?.body));
+      expect(body.max_tokens).toBeGreaterThanOrEqual(2500);
+      expect(body.reasoning_effort).toBe('low');
+      return openaiAnswer('<think>the user wants {"ok": false}?</think>{"ok": true}');
+    });
+    const ai = new LlmClient(provider('Groq', 'auto'), [provider('Groq', 'auto')], f as unknown as typeof fetch);
+    const [r] = await ai.check();
+    expect(r.ok).toBe(true);
+    expect(r.model).toBe('openai/gpt-oss-120b');
+  });
+
+  it('tries the next model when the first one fails the check', async () => {
+    const f = vi.fn(async (url: string) => {
+      if (url.includes('/models?')) return json({ models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] });
+      if (url.includes('gemini-2.5-flash-lite:')) return json({ error: { message: 'The model is overloaded.' } }, 503);
+      return json({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] });
+    });
+    const ai = new LlmClient(provider('Gemini', 'auto'), [provider('Gemini', 'auto')], f as unknown as typeof fetch);
+    const [r] = await ai.check();
+    expect(r.ok).toBe(true);
+    expect(r.model).toBe('gemini-2.5-flash');
+    expect(r.message).toMatch(/via Google AI Studio/);
   });
 });
 

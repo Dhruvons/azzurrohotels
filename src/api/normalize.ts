@@ -162,9 +162,11 @@ export function normalizeEvent(raw: unknown): HotelEvent | null {
   const id = o.event_id ?? o.id;
   if (id === undefined || id === null) return null;
   const data = o.data ?? o.payload ?? {};
+  const digits = String(id).match(/\d+/g);
   return {
     id: String(id),
-    seq: Number.isFinite(Number(id)) ? Number(id) : null,
+    // "E12" -> 12, so events can be put back in order if the old system sends them shuffled.
+    seq: Number.isFinite(Number(id)) ? Number(id) : digits ? Number(digits.join('')) : null,
     type: String(o.type ?? o.event ?? o.name ?? '').toLowerCase(),
     at: parseDateTime(o.occurred_at ?? o.time ?? o.hotel_time).minutes,
     data: typeof data === 'object' && data !== null ? data : { value: data },

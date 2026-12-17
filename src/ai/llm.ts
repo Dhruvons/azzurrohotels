@@ -39,6 +39,8 @@ export interface ProviderCheck {
 }
 
 export class AiError extends Error {
+  /** How long the provider asked us to wait (from a usage-limit answer), in seconds. */
+  retryAfter: number | null = null;
   constructor(
     message: string,
     readonly kind: AiFailureKind,
@@ -49,9 +51,19 @@ export class AiError extends Error {
   }
 }
 
+function retrySeconds(text: string | null | undefined): number | null {
+  if (!text) return null;
+  const m = text.match(/(?:try again|retry) in (?:(\d+)m)?\s*([\d.]+)\s*s/i) ?? text.match(/retry(?:Delay)?\D{0,6}([\d.]+)\s*s/i);
+  if (!m) return null;
+  return m.length > 2 ? Number(m[1] ?? 0) * 60 + Number(m[2]) : Number(m[1]);
+}
+
 /** Pulls the first JSON object out of a model answer (handles ```json fences and chatter). */
 export function extractJson(text: string): unknown {
-  const cleaned = text.replace(/```(?:json)?/gi, '').trim();
+  const cleaned = text
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/```(?:json)?/gi, '')
+    .trim();
   try {
     return JSON.parse(cleaned);
   } catch {
@@ -84,28 +96,45 @@ export function extractJson(text: string): unknown {
 const TEST_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAALElEQVR4XmO8IyfHQA3ARA1DQGDUIMJgNIwIg9EwIgxGw4gwGA0jwmDwhREAJl4BSHKALLMAAAAASUVORK5CYII=';
 
+/** Fast models that answer straight away come first; "reasoning" models think before answering and are slower. */
 const GROQ_TEXT = [
   'llama-3.3-70b-versatile',
-  'openai/gpt-oss-120b',
   'meta-llama/llama-4-maverick-17b-128e-instruct',
   'meta-llama/llama-4-scout-17b-16e-instruct',
-  'qwen/qwen3-32b',
+  'moonshotai/kimi-k2-instruct-0905',
+  'moonshotai/kimi-k2-instruct',
   'llama-3.1-8b-instant',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
 ];
 const GROQ_VISION = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
-const GEMINI_PROBE = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash-001', 'gemini-2.0-flash'];
+const GEMINI_FAST = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.0-flash-001'];
 
-/** Newest stable "flash" model in a Gemini model list. */
+export const isReasoningModel = (id: string) => /gpt-oss|qwen3|qwq|deepseek-r1|r1-distill|thinking|magistral|reason/i.test(id);
+
+/**
+ * Gemini models in the order to try. "Lite" models answer fastest and are plenty for this work, so
+ * the newest stable lite model comes first, then the newest stable flash, then previews; the
+ * "-latest" aliases come last because they can point at slow thinking models.
+ */
+export function rankGeminiModels(names: string[]): string[] {
+  const flash = names.filter((n) => /^gemini-[\d.]+-flash(-lite)?(-preview[\w.-]*|-\d{3})?$|^gemini-flash(-lite)?-latest$/.test(n));
+  const score = (n: string) => {
+    if (/latest/.test(n)) return -100 + (/lite/.test(n) ? 1 : 0);
+    const v = Number(n.match(/gemini-([\d.]+)/)?.[1] ?? 0);
+    return v * 10 + (/lite/.test(n) ? 5 : 0) - (/preview|exp/.test(n) ? 40 : 0) - (/-\d{3}$/.test(n) ? 0.5 : 0);
+  };
+  return [...flash].sort((a, b) => score(b) - score(a));
+}
+
+/** Google's 404 often names the model to use instead ("use models/gemini-3.5-flash-lite"). */
+export function suggestedModel(message: string | null | undefined): string | null {
+  // Dots only between letters/digits, so "use models/gemini-3.5-flash-lite." gives gemini-3.5-flash-lite.
+  return message?.match(/use (?:the )?(?:models\/)?((?:gemini|gemma)-[\w-]+(?:\.[\w-]+)*)/i)?.[1] ?? null;
+}
+
 export function pickGeminiModel(names: string[]): string | null {
-  return (
-    names
-      .filter((n) => /^gemini-[\d.]+-flash(-lite)?(-preview[\w.-]*|-\d{3})?$|^gemini-flash-latest$/.test(n))
-      .map((n) => {
-        const v = n === 'gemini-flash-latest' ? 2.55 : Number(n.match(/gemini-([\d.]+)/)?.[1] ?? 0);
-        return { n, score: v * 10 - (/lite/.test(n) ? 6 : 0) - (/preview|exp/.test(n) ? 3 : 0) - (/-\d{3}$/.test(n) ? 0.5 : 0) };
-      })
-      .sort((a, b) => b.score - a.score)[0]?.n ?? null
-  );
+  return rankGeminiModels(names)[0] ?? null;
 }
 
 interface HttpResult {
@@ -127,8 +156,47 @@ export class AiProvider {
   calls = 0;
   okCalls = 0;
   avgMs = 0;
+  /** Failures in a row; three in a row switch to the next model or pause the provider. */
+  strikes = 0;
+  /** Tokens-per-minute limit learned from a usage-limit answer, and what we spent recently. */
+  tpmLimit: number | null = null;
+  private spent: { at: number; tokens: number }[] = [];
+
+  /** Rough token count of a request (about 4 characters per token, plus the answer). */
+  static estimate<T>(req: LlmRequest<T>): number {
+    return Math.ceil((req.system.length + req.user.length) / 4) + (req.maxTokens ?? 900) / 2 + (req.images?.length ?? 0) * 600;
+  }
+
+  /** Seconds to wait before this request fits in the learned per-minute limit (0 = go now). */
+  waitFor(tokens: number): number {
+    if (!this.tpmLimit) return 0;
+    const now = Date.now();
+    this.spent = this.spent.filter((x) => now - x.at < 60_000);
+    let used = this.spent.reduce((a, x) => a + x.tokens, 0);
+    if (used + tokens <= this.tpmLimit * 0.9) return 0;
+    for (const x of this.spent) {
+      used -= x.tokens;
+      if (used + tokens <= this.tpmLimit * 0.9) return Math.max(0, (x.at + 60_000 - now) / 1000);
+    }
+    return 60;
+  }
+
+  record(tokens: number): void {
+    this.spent.push({ at: Date.now(), tokens });
+  }
+  /** Models this key can use, best first (filled when the model is picked automatically). */
+  textCandidates: string[] = [];
+  visionCandidates: string[] = [];
+  endpoint = '';
   private geminiEndpoint: 'studio' | 'vertex' = 'studio';
-  private compat = { jsonMode: true, maxTokensKey: 'max_tokens' as 'max_tokens' | 'max_completion_tokens', temperature: true, thinkingOff: true };
+  private compat = {
+    jsonMode: true,
+    maxTokensKey: 'max_tokens' as 'max_tokens' | 'max_completion_tokens',
+    temperature: true,
+    thinkingOff: true,
+    thinkingLevel: 'minimal' as 'minimal' | 'low' | null,
+    reasoningEffort: true,
+  };
 
   constructor(
     readonly cfg: AiConfig,
@@ -173,6 +241,7 @@ export class AiProvider {
   }
 
   private failure(r: HttpResult, model: string, timeoutMs: number): AiError {
+    const hint = r.status === 404 ? suggestedModel(r.serverMessage) : null;
     const { message, kind } = explainAiFailure({
       label: this.label,
       envName: this.cfg.envName,
@@ -182,7 +251,9 @@ export class AiProvider {
       timeoutMs: r.timedOut ? timeoutMs : undefined,
       networkError: r.networkError,
     });
-    return new AiError(message, kind, this.label);
+    const err = new AiError(hint ? `${message} - Google suggests ${hint}` : message, kind, this.label);
+    err.retryAfter = r.status === 429 ? retrySeconds(r.serverMessage) : null;
+    return err;
   }
 
   /** Picks a model the key really has (so model renames never break the run). */
@@ -199,9 +270,12 @@ export class AiProvider {
     const r = await this.http(`${this.cfg.baseUrl.replace(/\/+$/, '')}/models`, { headers: { authorization: `Bearer ${this.cfg.apiKey}` } }, 10000);
     if (!r.ok) throw this.failure(r, this.model, 10000);
     const ids: string[] = (r.data?.data ?? []).map((m: { id: string }) => String(m.id));
-    const usable = ids.filter((id) => !/whisper|tts|guard|playai|distil|compound|orpheus|prompt|safeguard/i.test(id));
-    if (this.model === 'auto') this.model = textPref.find((m) => ids.includes(m)) ?? usable[0] ?? textPref[0];
-    if (this.visionModel === 'auto') this.visionModel = visionPref.find((m) => ids.includes(m)) ?? usable.find((id) => /vision|llama-4/i.test(id)) ?? null;
+    const usable = ids.filter((id) => !/whisper|tts|guard|playai|distil|compound|orpheus|prompt|safeguard|allam/i.test(id));
+    this.endpoint = this.cfg.baseUrl;
+    this.textCandidates = [...textPref.filter((m) => ids.includes(m)), ...usable.filter((m) => !textPref.includes(m) && !isReasoningModel(m)), ...usable.filter((m) => !textPref.includes(m) && isReasoningModel(m))];
+    this.visionCandidates = [...visionPref.filter((m) => ids.includes(m)), ...usable.filter((id) => /vision|llama-4/i.test(id) && !visionPref.includes(id))];
+    if (this.model === 'auto') this.model = this.textCandidates[0] ?? textPref[0];
+    if (this.visionModel === 'auto') this.visionModel = this.visionCandidates[0] ?? null;
   }
 
   private async resolveGemini(): Promise<void> {
@@ -212,17 +286,23 @@ export class AiProvider {
         .filter((m: { supportedGenerationMethods?: string[] }) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
         .map((m: { name: string }) => String(m.name).replace(/^models\//, ''));
       this.geminiEndpoint = 'studio';
-      if (this.model === 'auto') this.model = pickGeminiModel(names) ?? 'gemini-2.5-flash';
+      this.endpoint = 'Google AI Studio';
+      this.textCandidates = rankGeminiModels(names);
+      this.visionCandidates = [...this.textCandidates];
+      if (this.model === 'auto') this.model = this.textCandidates[0] ?? 'gemini-2.5-flash';
       return;
     }
     if (list.networkError !== undefined || list.timedOut) throw this.failure(list, 'model list', 10000);
     // 2. Vertex AI express-mode keys ("AQ...") work on Vertex AI; find a model that answers.
     let last: AiError | null = null;
-    for (const m of this.model === 'auto' ? GEMINI_PROBE : [this.model]) {
+    for (const m of this.model === 'auto' ? GEMINI_FAST.filter((x) => !/latest/.test(x)) : [this.model]) {
       try {
         this.geminiEndpoint = 'vertex';
-        await this.gemini(m, { label: 'check', system: 'Answer with JSON only.', user: 'Return {"ok": true}', schema: z.any(), maxTokens: 40, timeoutMs: 15000 });
+        this.endpoint = 'Vertex AI';
+        await this.gemini(m, { label: 'check', system: 'Answer with JSON only.', user: 'Return {"ok": true}', schema: z.any(), maxTokens: 200, timeoutMs: 15000 });
         this.model = m;
+        this.textCandidates = [m];
+        this.visionCandidates = [m];
         return;
       } catch (e) {
         last = e as AiError;
@@ -250,17 +330,19 @@ export class AiProvider {
 
   private async gemini<T>(model: string, req: LlmRequest<T>): Promise<string> {
     const timeoutMs = this.timeout(req);
-    const url =
-      this.geminiEndpoint === 'studio'
-        ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
-        : `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const url =
+        this.geminiEndpoint === 'studio'
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+          : `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
       const generationConfig: Record<string, unknown> = {
         temperature: 0,
-        maxOutputTokens: Math.max(req.maxTokens ?? 900, 256),
+        maxOutputTokens: Math.max(req.maxTokens ?? 900, 512),
         responseMimeType: 'application/json',
       };
+      // Thinking makes answers slow; we need quick, simple JSON.
       if (this.compat.thinkingOff && /2\.5/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      else if (this.compat.thinkingLevel && /gemini-([3-9]|flash-latest|flash-lite-latest)/.test(model)) generationConfig.thinkingConfig = { thinkingLevel: this.compat.thinkingLevel };
       const body = {
         systemInstruction: { parts: [{ text: req.system }] },
         contents: [
@@ -277,8 +359,17 @@ export class AiProvider {
         timeoutMs,
       );
       if (!r.ok) {
-        if (r.status === 400 && this.compat.thinkingOff && /thinking/i.test(r.serverMessage ?? '')) {
-          this.compat.thinkingOff = false;
+        if (r.status === 400 && /thinking/i.test(r.serverMessage ?? '')) {
+          if (/2\.5/.test(model) && this.compat.thinkingOff) this.compat.thinkingOff = false;
+          else if (this.compat.thinkingLevel === 'minimal') this.compat.thinkingLevel = 'low';
+          else this.compat.thinkingLevel = null;
+          continue;
+        }
+        const hint = r.status === 404 ? suggestedModel(r.serverMessage) : null;
+        if (hint && hint !== model && (!this.cfg.model || this.cfg.model === 'auto')) {
+          model = hint;
+          this.model = hint;
+          if (!this.cfg.visionModel || this.cfg.visionModel === 'auto') this.visionModel = hint;
           continue;
         }
         throw this.failure(r, model, timeoutMs);
@@ -326,17 +417,21 @@ export class AiProvider {
         ]
       : req.user;
     // Providers accept slightly different parameters; adapt once and remember.
-    for (let attempt = 0; attempt < 4; attempt++) {
+    const reasoning = isReasoningModel(model);
+    let jsonMode = this.compat.jsonMode;
+    for (let attempt = 0; attempt < 5; attempt++) {
       const body: Record<string, unknown> = {
         model,
         messages: [
           { role: 'system', content: req.system },
           { role: 'user', content: userContent },
         ],
-        [this.compat.maxTokensKey]: req.maxTokens ?? 900,
+        // Reasoning models spend tokens thinking before they answer; give them room.
+        [this.compat.maxTokensKey]: reasoning ? Math.max(req.maxTokens ?? 900, 2500) : (req.maxTokens ?? 900),
       };
       if (this.compat.temperature) body.temperature = 0;
-      if (this.compat.jsonMode) body.response_format = { type: 'json_object' };
+      if (jsonMode) body.response_format = { type: 'json_object' };
+      if (reasoning && this.compat.reasoningEffort) body.reasoning_effort = 'low';
       const r = await this.http(
         `${this.cfg.baseUrl.replace(/\/+$/, '')}/chat/completions`,
         { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${this.cfg.apiKey}` }, body: JSON.stringify(body) },
@@ -345,8 +440,22 @@ export class AiProvider {
       if (r.ok) return r.data?.choices?.[0]?.message?.content ?? '';
       const msg = r.serverMessage ?? '';
       if (r.status === 400) {
+        // Groq checks JSON-mode answers itself and rejects anything that is not perfect JSON. The
+        // rejected text is often usable (we extract the JSON ourselves); otherwise ask again
+        // without JSON mode.
+        const err = r.data?.error;
+        if (err?.code === 'json_validate_failed' || /failed to validate json|failed_generation/i.test(msg)) {
+          if (typeof err?.failed_generation === 'string' && err.failed_generation.includes('{')) return err.failed_generation;
+          jsonMode = false;
+          continue;
+        }
+        if (/reasoning_effort/i.test(msg) && this.compat.reasoningEffort) {
+          this.compat.reasoningEffort = false;
+          continue;
+        }
         if (/response_format|json_object|json mode/i.test(msg) && this.compat.jsonMode) {
           this.compat.jsonMode = false;
+          jsonMode = false;
           continue;
         }
         if (/max_tokens/i.test(msg) && this.compat.maxTokensKey === 'max_tokens') {
@@ -434,6 +543,20 @@ export class LlmClient {
   }
 
   private note(p: AiProvider, err: AiError): void {
+    p.strikes++;
+    if (p.strikes >= 3 && ['format', 'bad_request', 'timeout', 'server'].includes(err.kind)) {
+      p.strikes = 0;
+      const auto = !p.cfg.model || p.cfg.model === 'auto';
+      const next = auto ? p.textCandidates[p.textCandidates.indexOf(p.model) + 1] : undefined;
+      if (next) {
+        this.onWarn(`AI: ${p.label} model ${p.model} failed three times in a row (${err.message}) - switching to ${next}.`);
+        p.model = next;
+      } else {
+        p.coolUntil = Date.now() + 60_000;
+        this.onWarn(`AI: ${p.label} failed three times in a row (${err.message}) - pausing it for a minute; the other provider or the rules answer meanwhile.`);
+      }
+      return;
+    }
     switch (err.kind) {
       case 'auth':
         p.disabled = err.message;
@@ -447,9 +570,10 @@ export class LlmClient {
         } else p.disabled = `${err.message} - change the model name in .env`;
         break;
       case 'quota': {
-        const m = err.message.match(/(?:try again|retry) in (?:(\d+)m)?\s*([\d.]+)s/i) ?? err.message.match(/retry(?:Delay)?\D{0,5}([\d.]+)s/i);
-        const secs = m ? (m.length > 2 ? Number(m[1] ?? 0) * 60 + Number(m[2]) : Number(m[1])) : 30;
-        p.coolUntil = Date.now() + Math.min(120, Math.max(5, secs)) * 1000;
+        const limit = err.message.match(/\(TPM\): Limit (\d+)/i);
+        if (limit) p.tpmLimit = Number(limit[1]);
+        const secs = err.retryAfter ?? (p.tpmLimit ? 12 : 30);
+        p.coolUntil = Date.now() + Math.min(120, Math.max(3, secs)) * 1000;
         break;
       }
       case 'timeout':
@@ -480,9 +604,18 @@ export class LlmClient {
     lbl.n++;
     const failures: string[] = [];
     try {
+      const tokens = AiProvider.estimate(req);
       for (const p of order) {
+        // Respect a learned per-minute limit: wait a little if it frees up soon, else let the next one answer.
+        const wait = p.waitFor(tokens);
+        if (wait > 0 && wait <= 4) await new Promise((r) => setTimeout(r, wait * 1000));
+        else if (wait > 4) {
+          failures.push(`${p.label} is at its per-minute usage limit`);
+          continue;
+        }
         const started = Date.now();
         p.calls++;
+        p.record(tokens);
         try {
           await p.resolve();
           if (req.vision && !p.visionModel) {
@@ -502,6 +635,7 @@ export class LlmClient {
             throw new AiError(`${p.label} answered with JSON in the wrong shape (${issue?.path.join('.') || 'top level'}: ${issue?.message})`, 'format', p.label);
           }
           const ms = Date.now() - started;
+          p.strikes = 0;
           p.okCalls++;
           p.avgMs = p.avgMs ? p.avgMs * 0.8 + ms * 0.2 : ms;
           this.stats.ok++;
@@ -526,45 +660,93 @@ export class LlmClient {
     }
   }
 
-  /** Tries every configured key with a tiny request (and a tiny photo) and says in plain words what works. */
+  /**
+   * Tries every configured key with a tiny request (and a tiny photo) and says in plain words what
+   * works. When the model was picked automatically, up to three models are tried and the first
+   * that answers properly is kept.
+   */
   async check(): Promise<ProviderCheck[]> {
     const ok = z.object({ ok: z.boolean() });
     const colour = z.object({}).passthrough();
     const out: ProviderCheck[] = [];
     for (const p of this.providers) {
-      const started = Date.now();
       try {
         await p.resolve();
-        const text = await p.complete({ label: 'check', system: 'You answer with JSON only.', user: 'Return exactly this JSON: {"ok": true}', schema: ok, maxTokens: 60, timeoutMs: 20000 });
-        if (!ok.safeParse(extractJson(text)).success) throw new AiError(`${p.label} answered, but not with valid JSON`, 'format', p.label);
-        const ms = Date.now() - started;
-        let visionOk = false;
-        let photo = 'no model that can look at photos (photo checks go to the supervisor)';
-        if (p.visionModel) {
-          try {
-            const t = await p.complete({
-              label: 'check',
-              system: 'You answer with JSON only.',
-              user: 'What is the main colour of this picture? Answer as JSON: {"colour": "..."}',
-              images: [{ mediaType: 'image/png', base64: TEST_PNG }],
-              vision: true,
-              schema: colour,
-              maxTokens: 60,
-              timeoutMs: 25000,
-            });
-            extractJson(t);
-            visionOk = true;
-            photo = `photo checks work (${p.visionModel})`;
-          } catch (e) {
-            photo = `photo checks do not work: ${(e as Error).message}`;
-          }
-        }
-        out.push({ label: p.label, ok: true, model: p.model, visionModel: p.visionModel, visionOk, ms, message: `${p.label} works: ${p.model} answered in ${ms} ms; ${photo}` });
       } catch (e) {
         const err = e instanceof AiError ? e : new AiError((e as Error).message, 'server', p.label);
         if (err.kind === 'auth') p.disabled = err.message;
         out.push({ label: p.label, ok: false, model: p.model, visionModel: p.visionModel, visionOk: false, ms: 0, message: `${p.label} does not work: ${err.message}` });
+        continue;
       }
+      const auto = !p.cfg.model || p.cfg.model === 'auto';
+      const models = auto && p.textCandidates.length ? p.textCandidates.slice(0, 3) : [p.model];
+      let passed: { model: string; ms: number } | null = null;
+      const problems: string[] = [];
+      for (const m of models) {
+        const started = Date.now();
+        try {
+          p.model = m;
+          const text = await p.complete({ label: 'check', system: 'You answer with JSON only.', user: 'Return exactly this JSON: {"ok": true}', schema: ok, maxTokens: 300, timeoutMs: 25000 });
+          if (!ok.safeParse(extractJson(text)).success) throw new AiError(`${m} answered, but not with valid JSON`, 'format', p.label);
+          passed = { model: m, ms: Date.now() - started };
+          break;
+        } catch (e) {
+          const err = e instanceof AiError ? e : new AiError((e as Error).message, 'server', p.label);
+          problems.push(`${m}: ${err.message}`);
+          if (err.kind === 'auth' || err.kind === 'network') break;
+        }
+      }
+      if (!passed) {
+        if (problems.some((x) => /rejected the API key/.test(x))) p.disabled = problems[0];
+        else p.coolUntil = Date.now() + 60_000;
+        p.model = models[0];
+        out.push({
+          label: p.label,
+          ok: false,
+          model: p.model,
+          visionModel: p.visionModel,
+          visionOk: false,
+          ms: 0,
+          message: `${p.label} does not work${p.endpoint ? ` (via ${p.endpoint})` : ''} - tried ${problems.join(' | ')}`,
+        });
+        continue;
+      }
+      p.model = passed.model;
+      if (p.cfg.provider === 'gemini' && (!p.cfg.visionModel || p.cfg.visionModel === 'auto')) p.visionModel = passed.model;
+      let visionOk = false;
+      let photo = 'no model that can look at photos (photo checks go to the supervisor)';
+      const visionModels = p.cfg.provider === 'gemini' ? [p.visionModel].filter((x): x is string => !!x) : p.visionCandidates.length ? p.visionCandidates.slice(0, 2) : p.visionModel ? [p.visionModel] : [];
+      for (const vm of visionModels) {
+        try {
+          p.visionModel = vm;
+          const t = await p.complete({
+            label: 'check',
+            system: 'You answer with JSON only.',
+            user: 'What is the main colour of this picture? Answer as JSON: {"colour": "..."}',
+            images: [{ mediaType: 'image/png', base64: TEST_PNG }],
+            vision: true,
+            schema: colour,
+            maxTokens: 300,
+            timeoutMs: 25000,
+          });
+          extractJson(t);
+          visionOk = true;
+          photo = `photo checks work (${vm})`;
+          break;
+        } catch (e) {
+          photo = `photo checks do not work (${vm}: ${(e as Error).message})`;
+        }
+      }
+      if (!visionOk && visionModels.length) p.visionModel = null;
+      out.push({
+        label: p.label,
+        ok: true,
+        model: p.model,
+        visionModel: p.visionModel,
+        visionOk,
+        ms: passed.ms,
+        message: `${p.label} works${p.endpoint ? ` (via ${p.endpoint})` : ''}: ${p.model} answered in ${passed.ms} ms; ${photo}`,
+      });
     }
     return out;
   }

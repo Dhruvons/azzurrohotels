@@ -8,12 +8,23 @@ import { formatClock, parseClock } from '../domain/time.js';
 import { type Topic, TOPICS } from '../domain/types.js';
 import type { Engine } from '../engine/engine.js';
 import { who } from '../engine/events.js';
+import { DOOR_REASONS } from '../engine/locks.js';
 import type { Notice } from '../engine/state.js';
 import { WhatsAppAdapter } from '../qa/whatsapp.js';
 import { buildReport, reportMarkdown } from '../report/report.js';
 import { snapshot } from './snapshot.js';
 
-const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), 'public');
+// The React dashboard (web/), built by `npm run ui:build`.
+const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
+const TYPES: Record<string, string> = {
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
 const MAX_BODY = 10 * 1024 * 1024;
 
 function readBody(req: http.IncomingMessage): Promise<Buffer> {
@@ -87,10 +98,20 @@ export async function startDashboard(engine: Engine): Promise<string> {
         const r = whatsapp.receive(raw, req.headers['x-hub-signature-256'] as string | undefined);
         return send(res, r.status, r.body);
       }
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/staff')) {
-        const file = path.join(PUBLIC, url.pathname === '/' ? 'index.html' : 'staff.html');
-        if (!fs.existsSync(file)) return send(res, 200, '<h1>Dashboard page missing</h1>', 'text/html');
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/staff' || url.pathname === '/staff/')) {
+        // One page for both: the app shows the staff phone chat when the address is /staff.
+        const file = path.join(APP, 'index.html');
+        if (!fs.existsSync(file)) {
+          return send(res, 200, '<p style="font-family:sans-serif;padding:24px">The dashboard has not been built yet. Run <b>npm run ui:build</b>, then reload this page. The autopilot is running anyway.</p>', 'text/html; charset=utf-8');
+        }
         return send(res, 200, fs.readFileSync(file), 'text/html; charset=utf-8');
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/assets/')) {
+        const name = path.basename(url.pathname);
+        const file = path.join(APP, 'assets', name);
+        if (!/^[\w.-]+$/.test(name) || !fs.existsSync(file)) return send(res, 404, { error: 'not found' });
+        res.writeHead(200, { 'content-type': TYPES[path.extname(name)] ?? 'application/octet-stream', 'cache-control': 'public, max-age=31536000, immutable' });
+        return res.end(fs.readFileSync(file));
       }
       if (req.method === 'GET' && url.pathname.startsWith('/photos/')) {
         if (!authorised(req, url)) return send(res, 401, { error: 'token required' });
@@ -174,7 +195,7 @@ export async function startDashboard(engine: Engine): Promise<string> {
 }
 
 /** Manual controls. Every action is logged with the word "operator" so the audit trail is clear. */
-export async function runAction(engine: Engine, body: Record<string, any>): Promise<{ ok: boolean; message: string }> {
+export async function runAction(engine: Engine, body: Record<string, any>): Promise<{ ok: boolean; message: string; door?: { code: string; version: number } }> {
   const s = engine.state;
   const now = engine.now();
   const roomOf = (v: unknown) => {
@@ -201,6 +222,19 @@ export async function runAction(engine: Engine, body: Record<string, any>): Prom
       if (!r) return { ok: false, message: 'Unknown room' };
       engine.maintenance.enqueue(r.id, `operator: ${body.reason || 'manual request'}`, now, !!body.urgent, 'operator');
       return { ok: true, message: `Repair queued for ${r.id}` };
+    }
+    case 'new_door_code': {
+      const r = roomOf(body.room);
+      if (!r) return { ok: false, message: 'Unknown room' };
+      const reason = Object.hasOwn(DOOR_REASONS, String(body.reason)) ? DOOR_REASONS[String(body.reason)] : null;
+      if (!reason) return { ok: false, message: 'Choose why the door needs a new code' };
+      const d = engine.locks.reset(r.id, reason);
+      return { ok: true, message: `Room ${r.id}: old key stopped, new door code created`, door: { code: d.code, version: d.version } };
+    }
+    case 'show_door_code': {
+      const d = s.doorCodes.get(roomOf(body.room)?.id ?? '');
+      if (!d) return { ok: false, message: 'This room has no door code yet' };
+      return { ok: true, message: `Showing the door code of room ${d.room}`, door: { code: d.code, version: d.version } };
     }
     case 'reply': {
       const m = s.messages.get(String(body.message_id));

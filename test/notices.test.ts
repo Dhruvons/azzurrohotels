@@ -38,6 +38,13 @@ describe('notice rules (fallback when AI is off)', () => {
     expect(p.actions.map((a) => a.type)).toContain('reserve_rooms');
   });
 
+  it('reads the inspector notice from the practice day: move out, clean, closed for one hour', () => {
+    const p = plan('A safety inspector is coming. Rooms 102 and 203 must be empty and clean at 17:04 and stay that way for one hour. Guests in those rooms need to be moved.');
+    expect(p.deadline).toBe('17:04');
+    expect(p.actions[0]).toMatchObject({ type: 'close_rooms', rooms: ['102', '203'], move_guests_out: true, until: '18:04' });
+    expect(p.actions[1]).toMatchObject({ type: 'clean_rooms', rooms: ['102', '203'] });
+  });
+
   it('hands anything else to a person', () => {
     expect(plan('The lift is making a strange noise.').actions[0].type).toBe('operator_task');
   });

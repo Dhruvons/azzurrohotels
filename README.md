@@ -137,16 +137,23 @@ Many hotel teams coordinate on WhatsApp, so the same check can also run on a Wha
 
 ## Dashboard
 
-`http://localhost:4000` shows:
+`http://localhost:4000` opens a React dashboard (source in `web/`). A side menu leads to one page per job, and each page says in one line what it is for:
 
-- **Room rack:** the hotel floor by floor. Each room shows its guest, readiness, cleaning deadline, closures, repairs and photo-check status.
-- **Arrivals:** what each guest needs and what the AI understood from their comment.
-- **Messages:** topics, escalation, time taken and the reply sent.
-- **Housekeeping and repairs:** the cleaning order with reasons, and the repair queue.
-- **Notice:** the plan, a checklist of steps and a deadline countdown.
-- **Photo checks:** the review queue.
-- **Activity log:** every decision with its reason.
-- **Take over panel:** give or move a room, send a cleaner or the repair person, close, reopen or keep rooms free, change staff numbers, answer a message by hand, enter a notice, pause the autopilot.
+| Page | What it shows | What you can do there |
+|---|---|---|
+| Overview | Guests waiting, rooms ready, unanswered messages, open repairs, and a list of what needs a person | Jump straight to the problem |
+| Rooms | All 20 rooms by floor, colour-coded: ready, kept for a guest, guest staying, needs cleaning, being cleaned, being repaired, closed | Send a cleaner, report a fault, create a new 4-digit door code (the old key stops working), close, reopen or keep a room free |
+| Arrivals & guests | Today's arrivals, what each guest asked for and what that means for the room, who is staying, every move with its reason | Choose a room for a guest from a ranked list |
+| Guest messages | Each message, its topics, the reply sent, time taken, and whether the manager was told | Reply by hand when the automatic reply failed |
+| Cleaning & repairs | Who is busy, the cleaning order with the latest start time, the repair queue | Change staff on duty, report a fault, clean a room now |
+| Notices | The notice, its plan, a checklist of steps and the deadline | Mark a manual step done, re-plan with an instruction, enter a notice |
+| Photo checks | Staff photos, the AI's verdict and checklist | Approve or send back photos the AI was unsure about |
+| Activity log | Every decision with its reason, filterable and searchable | |
+| System | Hotel-system connection, AI services and their status, today's numbers | Open the end-of-day report |
+
+The sidebar also has a pause switch for the autopilot. The layout works on a phone: the menu folds away and tables turn into cards. Staff use `http://localhost:4000/staff` on their phones to send room photos.
+
+The built dashboard is committed in `src/dashboard/app`, so `npm start` needs no build step. After changing `web/`, run `npm run ui:build`; for live reload while the autopilot runs, use `npm run ui` and open `http://localhost:5173`.
 
 At the end of each day a report (`reports/day-*.md`) lists arrivals served, guest wishes honoured, cleaning and message time limits, repairs, the notice, every move and the requests the duty manager has to follow up on (money and safety).
 
@@ -180,9 +187,10 @@ src/
   engine/     state, event handling, rooms, housekeeping, repairs, messages, notices, crash safety
   ai/         AI gateway (several providers, routing and fallback), prompts and schemas, rules fallback
   qa/         photo proof of work, WhatsApp channel
-  dashboard/  local web dashboard and staff chat
+  dashboard/  local server for the dashboard and staff chat (built app in dashboard/app)
   report/     end-of-day report
   sim/        simulated hotel and scorer
+web/          React dashboard source (Vite)
 scripts/      check (keys), demo (simulated day), probe (read-only API check), cli (manual API calls)
 test/         unit tests
 ```

@@ -1,4 +1,5 @@
 import type { NoticePlan } from '../ai/prompts.js';
+import type { DoorCode } from './locks.js';
 import type { ActivityEntry, Booking, GuestMessage, MoveRecord, RepairJob, Room, RoomBlock } from '../domain/types.js';
 
 export interface NoticeStep {
@@ -48,6 +49,8 @@ export class HotelState {
   notices: Notice[] = [];
   repairJobs: RepairJob[] = [];
   blocks = new Map<string, RoomBlock>();
+  /** Door codes created by reception, by room. */
+  doorCodes = new Map<string, DoorCode>();
   reserved = new Map<string, { reason: string; noticeId: string | null; deadline: number | null }>();
   dirtySince = new Map<string, number>();
   lastCleanedAt = new Map<string, number>();
@@ -73,6 +76,8 @@ export class HotelState {
   roomsSyncedAtReal = 0;
   roomsSyncedHotel: number | null = null;
   alerts: { at: number; text: string; level: 'info' | 'warn' | 'critical' }[] = [];
+  /** Booking id → room we already re-confirmed once for a guest who was not checked in. */
+  nudged = new Map<string, string>();
   counters = {
     arrivalAssignments: 0,
     preassignments: 0,
@@ -97,6 +102,7 @@ export class HotelState {
         id,
         apiId,
         guest: '',
+        detailsKnown: false,
         roomType: 'single',
         children: 0,
         stepFree: false,
