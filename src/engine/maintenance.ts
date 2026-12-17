@@ -4,11 +4,7 @@ import type { Engine } from './engine.js';
 
 const REPAIR_MINUTES = 45;
 
-/**
- * One repair person, 45 minutes per job, each fault must get a visit within 2 hours.
- * Jobs that could hurt someone go first; then earliest deadline first. Two reports about the
- * same room become one visit.
- */
+/** Dangerous faults first, then the earliest deadline. Two reports about one room become one visit. */
 export class Maintenance {
   constructor(private readonly engine: Engine) {}
 

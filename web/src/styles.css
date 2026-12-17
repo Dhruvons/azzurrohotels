@@ -1,6 +1,4 @@
-/* Azzurro Autopilot: operations console for a 20-room hotel.
-   One family (Plus Jakarta Sans), azure accent from the brand name, and a status palette
-   that every page uses the same way: green ready, blue guest, amber needs attention,
+/* Status colours mean the same on every page: green ready, blue guest, amber needs attention,
    teal cleaning, red problem, violet kept or passed on, grey closed. */
 
 :root {
@@ -100,7 +98,7 @@ a {
 .tone-grey { --tone: var(--grey); --tone-bg: var(--grey-bg); --tone-strong: var(--grey-strong); }
 .tone-violet { --tone: var(--violet); --tone-bg: var(--violet-bg); --tone-strong: var(--violet-strong); }
 
-/* ------------------------------------------------------------------ shell */
+/* shell */
 
 .app {
   min-height: 100vh;
@@ -357,7 +355,7 @@ a {
   color: var(--muted);
 }
 
-/* ------------------------------------------------------------------ building blocks */
+/* building blocks */
 
 .stack {
   display: grid;
@@ -1170,7 +1168,7 @@ a {
   border-bottom: 0;
 }
 
-/* ------------------------------------------------------------------ overview */
+/* overview */
 
 .hero {
   display: grid;
@@ -1318,7 +1316,7 @@ a {
   background: var(--tone-strong);
 }
 
-/* ------------------------------------------------------------------ rooms */
+/* rooms */
 
 .floor {
   display: grid;
@@ -1433,7 +1431,7 @@ a {
   color: var(--tone);
 }
 
-/* ------------------------------------------------------------------ messages */
+/* messages */
 
 .split {
   display: grid;
@@ -1511,7 +1509,7 @@ a {
   margin-top: 12px;
 }
 
-/* ------------------------------------------------------------------ tasks, notices, photos */
+/* tasks, notices, photos */
 
 .crew {
   display: grid;
@@ -1763,7 +1761,7 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* ------------------------------------------------------------------ staff phone page */
+/* staff phone page */
 
 .staff {
   display: flex;
@@ -1929,7 +1927,7 @@ a {
   color: #fff;
 }
 
-/* ------------------------------------------------------------------ responsive */
+/* responsive */
 
 @media (max-width: 1280px) {
   .room-grid {

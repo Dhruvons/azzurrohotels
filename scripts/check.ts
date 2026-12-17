@@ -1,8 +1,4 @@
-/**
- * Checks your keys before a practice day or the final run, and says in plain words what works.
- *
- *   npm run check
- */
+/** Checks the hotel key and the AI keys: npm run check */
 import { HotelApi } from '../src/api/client.js';
 import { parseStatus } from '../src/api/normalize.js';
 import { LlmClient } from '../src/ai/llm.js';

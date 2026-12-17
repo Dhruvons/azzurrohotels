@@ -12,9 +12,8 @@ interface StoreData {
 }
 
 /**
- * Crash safety. If the program is restarted in the middle of a day (for example after a code
- * change), it replays the day's events; this file stops it from answering a message twice or
- * forgetting a queued repair or a door code. The day is recognised by its first event.
+ * After a restart the day's events are replayed. This file stops a message from being answered
+ * twice and keeps queued repairs and door codes.
  */
 export class RuntimeStore {
   private readonly file: string;
@@ -37,7 +36,7 @@ export class RuntimeStore {
     } catch {
       loaded = null;
     }
-    // Only resume a run saved in the last 2 hours: a practice day is 12 minutes, the final run 30.
+    // An older file belongs to another day.
     const fresh = !!loaded?.savedAt && Date.now() - Date.parse(loaded.savedAt) < 2 * 60 * 60 * 1000;
     const resumed = !!loaded && fresh && !!fingerprint && loaded.fingerprint === fingerprint;
     this.data = resumed ? loaded! : { fingerprint, replied: [], repairs: [], savedAt: '' };

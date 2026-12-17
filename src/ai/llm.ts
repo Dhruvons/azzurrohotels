@@ -39,7 +39,7 @@ export interface ProviderCheck {
 }
 
 export class AiError extends Error {
-  /** How long the provider asked us to wait (from a usage-limit answer), in seconds. */
+  /** Seconds, read from the usage-limit answer. */
   retryAfter: number | null = null;
   constructor(
     message: string,
@@ -58,7 +58,6 @@ function retrySeconds(text: string | null | undefined): number | null {
   return m.length > 2 ? Number(m[1] ?? 0) * 60 + Number(m[2]) : Number(m[1]);
 }
 
-/** Pulls the first JSON object out of a model answer (handles ```json fences and chatter). */
 export function extractJson(text: string): unknown {
   const cleaned = text
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
@@ -92,11 +91,11 @@ export function extractJson(text: string): unknown {
   throw new Error('unbalanced JSON in model answer');
 }
 
-/** A 24x24 red square, used to check that a provider accepts photos. */
+// 24x24 red square, to check that a provider accepts photos
 const TEST_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAALElEQVR4XmO8IyfHQA3ARA1DQGDUIMJgNIwIg9EwIgxGw4gwGA0jwmDwhREAJl4BSHKALLMAAAAASUVORK5CYII=';
 
-/** Fast models that answer straight away come first; "reasoning" models think before answering and are slower. */
+// Fastest first. The gpt-oss models think before they answer.
 const GROQ_TEXT = [
   'llama-3.3-70b-versatile',
   'meta-llama/llama-4-maverick-17b-128e-instruct',
@@ -112,11 +111,7 @@ const GEMINI_FAST = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2
 
 export const isReasoningModel = (id: string) => /gpt-oss|qwen3|qwq|deepseek-r1|r1-distill|thinking|magistral|reason/i.test(id);
 
-/**
- * Gemini models in the order to try. "Lite" models answer fastest and are plenty for this work, so
- * the newest stable lite model comes first, then the newest stable flash, then previews; the
- * "-latest" aliases come last because they can point at slow thinking models.
- */
+// Lite models are fast and good enough here. "-latest" goes last: it can point at a slow thinking model.
 export function rankGeminiModels(names: string[]): string[] {
   const flash = names.filter((n) => /^gemini-[\d.]+-flash(-lite)?(-preview[\w.-]*|-\d{3})?$|^gemini-flash(-lite)?-latest$/.test(n));
   const score = (n: string) => {
@@ -127,9 +122,8 @@ export function rankGeminiModels(names: string[]): string[] {
   return [...flash].sort((a, b) => score(b) - score(a));
 }
 
-/** Google's 404 often names the model to use instead ("use models/gemini-3.5-flash-lite"). */
+// Google's 404 often names the model to use instead ("use models/gemini-3.5-flash-lite").
 export function suggestedModel(message: string | null | undefined): string | null {
-  // Dots only between letters/digits, so "use models/gemini-3.5-flash-lite." gives gemini-3.5-flash-lite.
   return message?.match(/use (?:the )?(?:models\/)?((?:gemini|gemma)-[\w-]+(?:\.[\w-]+)*)/i)?.[1] ?? null;
 }
 
@@ -146,7 +140,6 @@ interface HttpResult {
   networkError?: unknown;
 }
 
-/** One AI provider: Groq, Gemini, OpenAI, Anthropic, OpenRouter or a local Ollama. */
 export class AiProvider {
   model: string;
   visionModel: string | null;
@@ -156,18 +149,17 @@ export class AiProvider {
   calls = 0;
   okCalls = 0;
   avgMs = 0;
-  /** Failures in a row; three in a row switch to the next model or pause the provider. */
   strikes = 0;
-  /** Tokens-per-minute limit learned from a usage-limit answer, and what we spent recently. */
+  /** Learned from the provider's usage-limit answer. */
   tpmLimit: number | null = null;
   private spent: { at: number; tokens: number }[] = [];
 
-  /** Rough token count of a request (about 4 characters per token, plus the answer). */
+  // about 4 characters per token
   static estimate<T>(req: LlmRequest<T>): number {
     return Math.ceil((req.system.length + req.user.length) / 4) + (req.maxTokens ?? 900) / 2 + (req.images?.length ?? 0) * 600;
   }
 
-  /** Seconds to wait before this request fits in the learned per-minute limit (0 = go now). */
+  /** Seconds until this request fits in the per-minute limit. */
   waitFor(tokens: number): number {
     if (!this.tpmLimit) return 0;
     const now = Date.now();
@@ -184,7 +176,6 @@ export class AiProvider {
   record(tokens: number): void {
     this.spent.push({ at: Date.now(), tokens });
   }
-  /** Models this key can use, best first (filled when the model is picked automatically). */
   textCandidates: string[] = [];
   visionCandidates: string[] = [];
   endpoint = '';
@@ -256,7 +247,6 @@ export class AiProvider {
     return err;
   }
 
-  /** Picks a model the key really has (so model renames never break the run). */
   async resolve(): Promise<void> {
     if (this.resolved) return;
     if (this.cfg.provider === 'gemini') await this.resolveGemini();
@@ -279,7 +269,7 @@ export class AiProvider {
   }
 
   private async resolveGemini(): Promise<void> {
-    // 1. Google AI Studio keys ("AIza...") can list their models.
+    // AI Studio keys ("AIza...") can list their models.
     const list = await this.http('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': this.cfg.apiKey ?? '' } }, 10000);
     if (list.ok) {
       const names: string[] = (list.data?.models ?? [])
@@ -293,7 +283,7 @@ export class AiProvider {
       return;
     }
     if (list.networkError !== undefined || list.timedOut) throw this.failure(list, 'model list', 10000);
-    // 2. Vertex AI express-mode keys ("AQ...") work on Vertex AI; find a model that answers.
+    // Vertex AI keys ("AQ..."): try models until one answers.
     let last: AiError | null = null;
     for (const m of this.model === 'auto' ? GEMINI_FAST.filter((x) => !/latest/.test(x)) : [this.model]) {
       try {
@@ -440,9 +430,8 @@ export class AiProvider {
       if (r.ok) return r.data?.choices?.[0]?.message?.content ?? '';
       const msg = r.serverMessage ?? '';
       if (r.status === 400) {
-        // Groq checks JSON-mode answers itself and rejects anything that is not perfect JSON. The
-        // rejected text is often usable (we extract the JSON ourselves); otherwise ask again
-        // without JSON mode.
+        // Groq rejects JSON-mode answers that are not perfect JSON. The rejected text is often usable;
+        // otherwise ask again without JSON mode.
         const err = r.data?.error;
         if (err?.code === 'json_validate_failed' || /failed to validate json|failed_generation/i.test(msg)) {
           if (typeof err?.failed_generation === 'string' && err.failed_generation.includes('{')) return err.failed_generation;
@@ -473,19 +462,13 @@ export class AiProvider {
   }
 }
 
-/** Which provider each job prefers; the others are the fallback. */
 const ROUTES: Record<string, string[]> = {
   notice: ['Gemini', 'Anthropic', 'OpenAI', 'OpenRouter', 'Groq', 'Ollama'],
   photo: ['Gemini', 'Anthropic', 'OpenAI', 'OpenRouter', 'Groq', 'Ollama'],
   default: ['Groq', 'Gemini', 'OpenAI', 'Anthropic', 'OpenRouter', 'Ollama'],
 };
 
-/**
- * The AI gateway used by the autopilot. Each job goes to the provider that suits it (fast Groq for
- * guest messages and comments, stronger Gemini for the notice and photos). If one fails, the next
- * one is tried, and the caller still has its rules fallback. A rejected key switches that provider
- * off with a clear message; a usage limit pauses it for a while.
- */
+/** Sends each job to the provider that suits it and falls back to the next one. Callers keep their rules fallback. */
 export class LlmClient {
   readonly stats: LlmStats = { calls: 0, ok: 0, failures: 0, timeouts: 0, avgMs: 0, lastError: null, byLabel: {} };
   readonly providers: AiProvider[];
@@ -606,7 +589,7 @@ export class LlmClient {
     try {
       const tokens = AiProvider.estimate(req);
       for (const p of order) {
-        // Respect a learned per-minute limit: wait a little if it frees up soon, else let the next one answer.
+        // Wait if the limit frees up soon, else let the next provider answer.
         const wait = p.waitFor(tokens);
         if (wait > 0 && wait <= 4) await new Promise((r) => setTimeout(r, wait * 1000));
         else if (wait > 4) {
@@ -660,11 +643,7 @@ export class LlmClient {
     }
   }
 
-  /**
-   * Tries every configured key with a tiny request (and a tiny photo) and says in plain words what
-   * works. When the model was picked automatically, up to three models are tried and the first
-   * that answers properly is kept.
-   */
+  /** Tries every key with a tiny request and a tiny photo. */
   async check(): Promise<ProviderCheck[]> {
     const ok = z.object({ ok: z.boolean() });
     const colour = z.object({}).passthrough();

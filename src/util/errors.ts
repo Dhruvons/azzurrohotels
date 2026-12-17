@@ -1,8 +1,4 @@
-/**
- * Turns low-level failures (HTTP codes, network errors) into sentences a duty manager can act on.
- * Every message says what went wrong in plain words, keeps the server's own reason when there is
- * one, and, where it helps, says what to check.
- */
+/** Turns HTTP codes and network errors into sentences a duty manager can act on. */
 
 const STATUS_TEXT: Record<number, string> = {
   400: 'Bad Request',
@@ -41,7 +37,6 @@ const NETWORK_CAUSES: Record<string, string> = {
   DEPTH_ZERO_SELF_SIGNED_CERT: 'the secure connection could not be verified (a proxy or antivirus may be intercepting HTTPS)',
 };
 
-/** Why a fetch() threw, in plain words. */
 export function networkCause(e: unknown): string {
   const err = e as { name?: string; message?: string; cause?: { code?: string; message?: string; errors?: { code?: string }[] } };
   const code = err?.cause?.code ?? err?.cause?.errors?.[0]?.code ?? '';
@@ -66,10 +61,7 @@ export function hotelAction(method: string, path: string): string {
   return HOTEL_ACTIONS[`${method} ${path.split('?')[0]}`] ?? `${method} ${path.split('?')[0]}`;
 }
 
-/**
- * Explains a failed call to the hotel system. The result is a short reason that callers put after
- * their own context, e.g. "Could not give room 204 to Anna (B1042): the hotel system refused: ...".
- */
+/** Callers put this after their own context: "Could not give room 204 to Anna (B1042): the hotel system refused: ...". */
 export function explainHotelFailure(o: {
   method: string;
   path: string;
@@ -106,7 +98,6 @@ export function explainHotelFailure(o: {
   }
 }
 
-/** Explains a failed call to an AI provider; `envName` is the .env setting holding its key. */
 export function explainAiFailure(o: {
   label: string;
   envName: string;

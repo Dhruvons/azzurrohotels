@@ -14,7 +14,7 @@ import { WhatsAppAdapter } from '../qa/whatsapp.js';
 import { buildReport, reportMarkdown } from '../report/report.js';
 import { snapshot } from './snapshot.js';
 
-// The React dashboard (web/), built by `npm run ui:build`.
+// built by npm run ui:build
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), 'app');
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
@@ -63,10 +63,6 @@ function openBrowser(url: string): void {
   }
 }
 
-/**
- * Local operations dashboard: live view of the hotel, manual controls for the duty manager
- * (the program can be overridden at any time), the photo-review queue and the staff chat.
- */
 export async function startDashboard(engine: Engine): Promise<string> {
   const cfg = engine.cfg.dashboard;
   const clients = new Set<http.ServerResponse>();
@@ -99,7 +95,7 @@ export async function startDashboard(engine: Engine): Promise<string> {
         return send(res, r.status, r.body);
       }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/staff' || url.pathname === '/staff/')) {
-        // One page for both: the app shows the staff phone chat when the address is /staff.
+        // The app shows the staff chat when the address is /staff.
         const file = path.join(APP, 'index.html');
         if (!fs.existsSync(file)) {
           return send(res, 200, '<p style="font-family:sans-serif;padding:24px">The dashboard has not been built yet. Run <b>npm run ui:build</b>, then reload this page. The autopilot is running anyway.</p>', 'text/html; charset=utf-8');
@@ -194,7 +190,6 @@ export async function startDashboard(engine: Engine): Promise<string> {
   return url;
 }
 
-/** Manual controls. Every action is logged with the word "operator" so the audit trail is clear. */
 export async function runAction(engine: Engine, body: Record<string, any>): Promise<{ ok: boolean; message: string; door?: { code: string; version: number } }> {
   const s = engine.state;
   const now = engine.now();

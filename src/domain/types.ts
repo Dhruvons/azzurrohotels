@@ -30,7 +30,6 @@ export interface Room {
 /** expected = not arrived yet, staying = in the hotel, departed = checked out, gone = left without a room. */
 export type BookingStatus = 'expected' | 'staying' | 'departed' | 'cancelled' | 'gone';
 
-/** What a guest's own words (booking comment or message) say about which room suits them. */
 export interface Requirements {
   affectsRoom: boolean;
   minType: RoomType | null;
@@ -78,15 +77,15 @@ export interface Booking {
   commentReq: Requirements | null;
   commentReqSource: 'none' | 'rules' | 'ai';
   messageReq: Requirements | null;
-  /** Hotel minute at which an event last set each field (newer than the hourly report). */
+  /** When an event last set each field (hotel minutes). */
   fieldUpdatedAt: Record<string, number>;
-  /** False until the hotel system has told us the booking's room type (its events can go missing). */
+  /** False until the hotel system has sent the room type. */
   detailsKnown?: boolean;
-  /** Rooms the hotel accepted but did not check this guest into, so they do not fit the booking. */
+  /** Accepted by the hotel, but the guest was not checked in: these do not fit the booking. */
   rejectedRooms?: string[];
-  /** Smallest room size to try for a booking whose details are unknown (1 single, 2 double, 3 family). */
+  /** Smallest size to try while the details are unknown (1 single, 2 double, 3 family). */
   minRank?: number;
-  /** Arrival time a guest told us in a message (early check-in / late arrival). */
+  /** From a guest's message. */
   expectedArrivalOverride: number | null;
   createdAt: number | null;
 }

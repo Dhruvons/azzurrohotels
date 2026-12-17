@@ -3,7 +3,6 @@ import { formatClock } from '../domain/time.js';
 import type { Engine } from '../engine/engine.js';
 import { who } from '../engine/events.js';
 
-/** A JSON picture of the hotel for the dashboard (sent a few times a second over SSE). */
 export function snapshot(engine: Engine) {
   const s = engine.state;
   const now = engine.now();

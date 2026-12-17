@@ -1,13 +1,11 @@
 /**
- * Call the hotel system by hand (for example while dealing with the notice).
+ * Call the hotel system by hand.
  *
  *   npm run cli -- status | rooms | bookings | events [after]
  *   npm run cli -- assign <booking_id> <room>
  *   npm run cli -- clean <room>
  *   npm run cli -- repair <room>
  *   npm run cli -- reply <message_id> "<text>" topics=room_problem,safety escalate=true
- *
- * The dashboard (http://localhost:4000) has the same actions with buttons.
  */
 import { HotelApi } from '../src/api/client.js';
 import { loadConfig } from '../src/config.js';

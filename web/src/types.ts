@@ -1,4 +1,4 @@
-// Shapes of the live data the autopilot sends (see src/dashboard/snapshot.ts).
+// Must match src/dashboard/snapshot.ts.
 
 export type RoomType = 'single' | 'double' | 'family';
 export type Phase = 'starting' | 'waiting' | 'catching_up' | 'running' | 'finished' | 'stopped';
@@ -22,7 +22,7 @@ export interface Room {
   repairing: boolean;
   repairQueued: boolean;
   qa: string | null;
-  /** Set when reception created a door code. The code itself is fetched on request. */
+  /** Without the code itself, which is fetched on request. */
   door: { createdAt: string; reason: string; version: number } | null;
 }
 

@@ -1,27 +1,20 @@
 import { asArray } from './normalize.js';
 import type { ApiResult } from './client.js';
 
-/**
- * The hotel system sends its booking report in pages. This reads every page: it follows whatever
- * paging fields the answer carries, and otherwise tries the usual parameters, keeping the first one
- * that brings new rows.
- */
+/** The booking report comes in pages of 8. Reads them all and remembers which paging parameter works. */
 
 export interface PageMemory {
   /** The parameter that worked, e.g. "page". */
   style: string | null;
-  /** No parameter brought a second page; do not try again before this time. */
+  /** No paging found: do not try again before this time. */
   quietUntil: number;
 }
 
 export interface PagedResult {
-  /** False only when the first page could not be read. */
   ok: boolean;
   rows: any[];
-  /** The first answer without its rows (report time and so on). */
   meta: Record<string, any>;
   pages: number;
-  /** False when the answers say there is more than could be read. */
   complete: boolean;
 }
 
@@ -36,7 +29,6 @@ const PARAM_OF: Record<string, string[]> = {
   next: ['page', 'after', 'cursor', 'offset'],
 };
 
-/** Paging fields sit at the top level or inside "pagination", "meta", "links" and so on. */
 function pagingFields(data: unknown): Record<string, any> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
   const out: Record<string, any> = {};
@@ -130,7 +122,7 @@ export async function readAllPages(
     for (const c of candidates(m, { seen: byId.size, pageNo, lastId }, memory.style)) {
       const res = await get(`${path}?${c.query}`);
       if (!res.ok) {
-        // 4xx = this system does not know the parameter. Anything else is a real failure.
+        // 4xx: the system does not know this parameter
         if (res.status >= 400 && res.status < 500 && res.status !== 429) continue;
         failed = true;
         break;
@@ -145,7 +137,7 @@ export async function readAllPages(
         found = true;
         break;
       }
-      // The known way of asking brought nothing new: the end (some systems still send a "next" then).
+      // Nothing new: this was the end, even if the answer still carries a "next".
       if (memory.style === c.style && pages > 1) {
         ended = true;
         break;

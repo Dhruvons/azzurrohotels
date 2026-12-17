@@ -103,7 +103,6 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
   );
 }
 
-/** Side panel for details and forms. Closes with Escape or the backdrop. */
 export function Drawer({ open, title, subtitle, onClose, children, footer }: { open: boolean; title: ReactNode; subtitle?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
   useEffect(() => {
     if (!open) return;
@@ -156,7 +155,6 @@ export function Stat({ label, value, note, tone, onClick }: { label: string; val
   );
 }
 
-/** Small helper for forms that call an action and close on success. */
 export function useSubmit(run: () => Promise<{ ok: boolean }>, onDone?: () => void) {
   const [busy, setBusy] = useState(false);
   const submit = async (e?: { preventDefault: () => void }) => {

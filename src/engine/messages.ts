@@ -9,7 +9,7 @@ import { who } from './events.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Signals strong enough to override the AI if it misses them: these always escalate. */
+/** These always escalate, even if the AI misses them. */
 const STRONG_SAFETY =
   /\b(fire\b|flames?|smoke\b|sparks?|sparking|exposed wires?|live wires?|electric(al)? shock|gas leak|smell(s|ing)? (of )?gas|bleeding|injured|unconscious|can'?t breathe|chest pain|broken glass|trapped|ambulance)\b/i;
 const STRONG_REFUND = /\b(refund\w*|money back|reimburs\w*|compensation|charged (me |us )?twice|double[- ]charged)\b/i;
@@ -43,8 +43,7 @@ export function triageFromRules(r: RuleTriage, text: string, booked: { roomType:
     repairIssue: r.needsRepair ? text.slice(0, 120) : null,
     earlyTime: r.earlyTime,
     lateTime: r.lateTime,
-    // Without AI, only act on room needs when the guest clearly asks for a different room
-    // ("my son slipped" must not turn into "needs a double room").
+    // "my son slipped" must not turn into "needs a double room".
     requirements: req.affectsRoom && (req.stepFree || req.minType || req.allowedFloors) && ROOM_CHANGE_INTENT.test(text) ? req : null,
     reply: null,
     source: 'rules',
@@ -84,7 +83,7 @@ const firstName = (b?: Booking): string => {
   return /^(mr|mrs|ms|miss|dr|prof)\.?$/i.test(parts[0]) && parts.length > 1 ? g : parts[0];
 };
 
-/** Pre-written replies. They never mention or promise money. */
+/** Must never mention money. */
 export function templateReply(t: Triage, b: Booking | undefined, repairRoom: string | null): string {
   const name = firstName(b);
   const out: string[] = [name ? `Hi ${name},` : 'Hello,'];
@@ -112,10 +111,6 @@ export function templateReply(t: Triage, b: Booking | undefined, repairRoom: str
   return `${greeting}\n${body.join(' ')}\n- Front Desk`;
 }
 
-/**
- * Guest messages: understand (AI, with rules as fallback and safety net), act (repair visit,
- * room needs, arrival time), then reply once with the right topics and escalation flag.
- */
 export class MessageService {
   constructor(private readonly engine: Engine) {}
 
@@ -186,7 +181,7 @@ export class MessageService {
       .join('\n');
   }
 
-  /** Turns the understanding into work. Returns the room a repair visit was booked for. */
+  /** Returns the room a repair visit was booked for. */
   private actOn(msg: GuestMessage, t: Triage, b?: Booking): string | null {
     const eng = this.engine;
     const s = eng.state;
@@ -250,7 +245,6 @@ export class MessageService {
     eng.state.alert(eng.now(), `Reply to message ${msg.id} failed - answer it by hand from the dashboard`, 'critical');
   }
 
-  /** Manual reply from the dashboard (operator wrote or edited the text). */
   async manualReply(msg: GuestMessage, text: string, topics: Topic[], escalate: boolean): Promise<boolean> {
     const t: Triage = {
       ...(msg.triage ?? triageFromRules(classifyMessageRules(msg.text), msg.text, { roomType: 'single', children: 0 })),

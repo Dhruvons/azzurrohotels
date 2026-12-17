@@ -1,9 +1,8 @@
 /**
- * Runs a full simulated hotel day on your own computer: the local simulator plays the hotel
- * system, the real autopilot runs against it, and the simulator prints a score at the end.
+ * Runs the autopilot for one day against the local simulator and prints a score.
  *
- *   npm run demo                      practice speed (16 hotel hours in 12 minutes), dashboard on
- *   npm run demo -- --fast            16 hotel hours in under 3 minutes
+ *   npm run demo                      same speed as a practice day (12 minutes)
+ *   npm run demo -- --fast            under 3 minutes
  *   npm run demo -- --seed 7 --notice flood --no-ai --no-dashboard
  */
 import fs from 'node:fs';

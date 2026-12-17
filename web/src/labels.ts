@@ -9,7 +9,7 @@ export interface RoomStatus {
   detail: string;
 }
 
-/** One plain-language status per room, most important first. */
+/** Most important status first. */
 export function roomStatus(r: Room): RoomStatus {
   if (r.blocked) return { key: 'closed', label: 'Closed', tone: 'grey', detail: r.blocked.until ? `Until ${r.blocked.until}` : 'Until reopened' };
   if (r.repairing) return { key: 'repair', label: 'Being repaired', tone: 'red', detail: 'Repair person is in the room' };

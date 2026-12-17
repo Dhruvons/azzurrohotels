@@ -35,15 +35,10 @@ export type Phase = 'starting' | 'waiting' | 'catching_up' | 'running' | 'finish
 
 export interface EngineOptions {
   log?: Logger;
-  /** Stop after one hotel day (used by the simulator demo and tests). */
+  /** Stop after one hotel day (npm run demo). */
   exitAfterDay?: boolean;
 }
 
-/**
- * The autopilot. Polls the hotel system carefully, keeps an up-to-date picture of the hotel,
- * and every second lets each planner (rooms, housekeeping, repairs, notices) act on it.
- * Guest messages are handled the moment they arrive.
- */
 export class Engine {
   readonly clock = new HotelClock();
   readonly log: Logger;
@@ -141,8 +136,6 @@ export class Engine {
     this.emit();
   }
 
-  // ---------------------------------------------------------------- actions
-
   async assign(b: Booking, room: Room, reason: string, mode: 'arrival' | 'preassign' | 'move' | 'manual'): Promise<boolean> {
     const s = this.state;
     const key = `assign:${b.id}`;
@@ -232,16 +225,13 @@ export class Engine {
     return this.api.post('/reply', { message_id: msg.apiId, text, topics, escalate }, 0);
   }
 
-  // ---------------------------------------------------------------- syncing
-
   async pollEvents(replay = false): Promise<number> {
     let total = 0;
     for (let page = 0; page < 60; page++) {
       const res = await this.api.get(`/events?after=${encodeURIComponent(String(this.state.cursor))}`, replay ? 1 : 2);
       if (!res.ok) break;
       const raw = asArray(res.data, 'events', 'items', 'data', 'results');
-      // The hotel numbers its events; a gap means some were lost. Bookings may be among them,
-      // so re-read the booking report.
+      // A gap in the numbers means lost events, maybe bookings: re-read the report.
       const seqs = raw.map((r: any) => Number(r?.seq)).filter((n: number) => Number.isFinite(n)).sort((a: number, c: number) => a - c);
       let gap = false;
       for (const n of seqs) {
@@ -254,7 +244,7 @@ export class Engine {
       }
       const events = raw.map(normalizeEvent).filter((e): e is HotelEvent => !!e);
       const next = nextCursor(res.data, events, this.state.cursor);
-      // Apply in the order things happened, even if the old system sends them shuffled.
+      // They can arrive out of order.
       events.sort((a, b) => (a.seq !== null && b.seq !== null ? a.seq - b.seq : (a.at ?? 0) - (b.at ?? 0)));
       if (events.length && !this.store.bound) this.bindStore(events[0]);
       for (const e of events) {
@@ -321,16 +311,12 @@ export class Engine {
     s.roomsSyncedHotel = now;
   }
 
-  /**
-   * Fetches a booking we only know by its number (its "created" event went missing): first the
-   * single booking, then the booking report. Until it is found the allocator gives the guest the
-   * largest free room, so any booking type fits.
-   */
+  /** For a booking we only know by its number. */
   async lookupBooking(b: Booking): Promise<void> {
     const s = this.state;
     if (b.detailsKnown || s.onCooldown(`lookup:${b.id}`)) return;
     s.setCooldown(`lookup:${b.id}`, 15000);
-    // Not every hotel system can look up a single booking; after one "no such address" only the report is used.
+    // After one 404 only the report is used.
     const one = this.noSingleBooking ? null : await this.api.get(`/bookings/${encodeURIComponent(String(b.apiId))}`, 0);
     if (one?.status === 404) this.noSingleBooking = true;
     if (one?.ok && one.data && typeof one.data === 'object') {
@@ -348,7 +334,7 @@ export class Engine {
     }
   }
 
-  /** Reads the whole booking report, all pages. Calls that overlap share one read. */
+  /** Calls that overlap share one read. */
   syncBookings(priority: Priority = 2): Promise<void> {
     this.bookingsRead ??= this.readBookings(priority).finally(() => (this.bookingsRead = null));
     return this.bookingsRead;
@@ -388,8 +374,6 @@ export class Engine {
     if (st.finished) this.state.dayFinished = true;
   }
 
-  // ---------------------------------------------------------------- planning
-
   private async plannerTick(): Promise<void> {
     const s = this.state;
     if (s.catchingUp) return;
@@ -413,7 +397,7 @@ export class Engine {
         b.lostAt = now;
         const arrived = b.arrivedAt ?? now;
         if (this.startedAt !== null && arrived + 35 <= this.startedAt) {
-          // Happened before this program was running - report it as history, not as a new failure.
+          // From before this program was running: history, not a new failure.
           this.act('warn', `Before the autopilot started: ${who(b)} arrived at ${formatClock(arrived)}, got no room and left`);
           continue;
         }
@@ -422,8 +406,6 @@ export class Engine {
       }
     }
   }
-
-  // ---------------------------------------------------------------- lifecycle
 
   async run(): Promise<void> {
     this.running = true;
@@ -488,16 +470,13 @@ export class Engine {
     return false;
   }
 
-  /** Highest event sequence number the hotel system has sent (to notice lost events). */
   private lastRawSeq: number | null = null;
 
-  /** How the booking report is paged, learned on the first read. */
   private bookingPages: PageMemory = { style: null, quietUntil: 0 };
   private bookingsRead: Promise<void> | null = null;
   private lastReportSize = '';
   private noSingleBooking = false;
 
-  /** Hotel time when this program finished reading the day so far. */
   private startedAt: number | null = null;
 
   private async catchUp(): Promise<void> {

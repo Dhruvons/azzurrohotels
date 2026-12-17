@@ -6,11 +6,10 @@ export interface DoorCode {
   room: string;
   code: string;
   reason: string;
-  /** Hotel minute the code was created. */
   createdAt: number;
-  /** Real time it was created; a newer code always has a higher number. */
+  /** Real time of creation, so a newer code has a higher number. */
   version: number;
-  /** The guest the code belongs to. Null while the room is empty; the next guest then takes it over. */
+  /** Null while the room is empty; the next guest takes the code over. */
   bookingId: string | null;
 }
 
@@ -23,7 +22,6 @@ export const DOOR_REASONS: Record<string, string> = {
 const tooEasy = (code: string, room: string): boolean =>
   /^(\d)\1{3}$/.test(code) || '0123456789'.includes(code) || '9876543210'.includes(code) || code.includes(room);
 
-/** A random 4-digit code that is not easy to guess and not one of `avoid`. */
 export function newDoorCode(room: string, avoid: Iterable<string> = []): string {
   const used = new Set(avoid);
   for (;;) {
@@ -33,9 +31,8 @@ export function newDoorCode(room: string, avoid: Iterable<string> = []): string 
 }
 
 /**
- * Door codes. A reset drops whatever opened the room before and gives it one new 4-digit code.
- * A code ends when its guest leaves the room. Codes are never written to the log.
- * The hotel system has no door-lock function: a real lock would be programmed from reset() and sync().
+ * A code ends when its guest leaves the room, and is never written to the log.
+ * The hotel system has no lock function; a real lock would be programmed from reset() and sync().
  */
 export class DoorLocks {
   constructor(private readonly engine: Engine) {}
@@ -64,7 +61,6 @@ export class DoorLocks {
     return entry;
   }
 
-  /** Called after each room-list update: a code must not outlive the stay of the guest who knows it. */
   sync(): void {
     const s = this.engine.state;
     let changed = false;

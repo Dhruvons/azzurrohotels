@@ -1,9 +1,7 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
-// The dashboard is a React app in web/. `npm run ui:build` writes it to src/dashboard/app,
-// which the autopilot serves on http://localhost:4000. `npm run ui` runs it with hot reload
-// on http://localhost:5173 while `npm start` is running.
+// npm run ui:build writes to src/dashboard/app. npm run ui has hot reload and needs npm start running.
 export default defineConfig({
   root: 'web',
   plugins: [react()],

@@ -33,7 +33,7 @@ if (cfg.dashboard.enabled) {
   }
 }
 
-// Check the AI keys in the background (the hotel does not wait for it).
+// in the background, the hotel does not wait for it
 if (engine.ai.providers.length) {
   log.info('Checking the AI keys with one tiny request each…');
   void engine.ai

@@ -1,5 +1,4 @@
-// Talking to the autopilot's local server. If the dashboard was opened with ?token=..., the
-// token is sent with every request.
+// ?token=... from the address is sent with every request.
 
 const token = new URLSearchParams(location.search).get('token') ?? '';
 
@@ -15,7 +14,7 @@ export interface ActionResult {
   door?: { code: string; version: number };
 }
 
-/** Runs a manual action (assign a room, send a cleaner, reply...). Never throws. */
+/** Never throws. */
 export async function postAction(body: Record<string, unknown>): Promise<ActionResult> {
   try {
     const res = await fetch(withToken('/api/action'), { method: 'POST', headers, body: JSON.stringify(body) });

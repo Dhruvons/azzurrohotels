@@ -34,14 +34,7 @@ export function looksAlreadyDone(error: string | null | undefined): boolean {
   return !!error && /already|duplicate|exists|twice|once/i.test(error);
 }
 
-/**
- * Careful client for the old hotel system:
- *  - never more than N requests in any rolling second (the limit is 5, default 4), with a small
- *    gap between requests so bursts are smoothed out;
- *  - guest-facing writes jump the queue ahead of polling;
- *  - retries with backoff on timeouts, 429 and 5xx; pauses everything when told to slow down;
- *  - reads hotel_time from every answer to keep the hotel clock in sync.
- */
+/** Stays below the hotel's limit of 5 requests a second, sends guest-facing writes first and retries timeouts, 429 and 5xx. */
 export class HotelApi {
   readonly stats: ApiStats = {
     requests: 0,
@@ -134,8 +127,7 @@ export class HotelApi {
   private pump(): void {
     if (!this.waiters.length) return;
     const now = Date.now();
-    // The window is a little longer than a second: network delay can bunch requests together by
-    // the time they reach the server, and the server is the one counting.
+    // Slightly longer than a second: requests can bunch up on the way to the server.
     this.starts = this.starts.filter((t) => now - t < WINDOW_MS);
     if (now < this.pausedUntil) return this.schedule(this.pausedUntil - now);
     if (this.starts.length >= this.opts.maxPerSecond) return this.schedule(WINDOW_MS - (now - this.starts[0]) + 5);
@@ -190,7 +182,7 @@ export class HotelApi {
         const ra = Number(res.headers.get('retry-after'));
         this.pausedUntil = Date.now() + (Number.isFinite(ra) && ra > 0 ? Math.min(ra, 10) * 1000 : 1000);
       }
-      // The answer may carry its own reason ({"error": "..."}) even with a 200 status.
+      // A refusal can come with a 200 status: {"error": "..."}
       let serverMessage: string | null = null;
       let refusedIn200 = false;
       if (data && typeof data === 'object' && !Array.isArray(data)) {

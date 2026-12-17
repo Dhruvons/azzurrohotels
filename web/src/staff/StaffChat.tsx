@@ -36,7 +36,7 @@ const store = {
   },
 };
 
-/** Phone photos are large: shrink to 1600 px JPEG before sending. */
+/** Phone photos are large, so send a 1600 px JPEG. */
 function shrink(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -60,7 +60,6 @@ function shrink(file: File): Promise<string> {
 
 const ROOMS = [1, 2, 3, 4].flatMap((f) => [1, 2, 3, 4, 5].map((n) => `${f}0${n}`));
 
-/** Staff phone page: pick a room, take a photo, get an answer from the photo check. */
 export function StaffChat() {
   const [name, setName] = useState(store.get('staffName'));
   const [room, setRoom] = useState('');

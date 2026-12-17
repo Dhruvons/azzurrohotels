@@ -16,7 +16,6 @@ const LEGEND: { key: RoomStatus['key'] | 'all'; label: string }[] = [
   { key: 'closed', label: 'Closed' },
 ];
 
-/** Small colour key, used above the room board and the room list. */
 export function Legend() {
   const items: [string, string][] = [
     ['green', 'Ready'],
@@ -130,7 +129,7 @@ export function Rooms() {
   );
 }
 
-/** A representative room for each status, only used to colour the filter dots. */
+/** Only used to colour the filter dots. */
 function sample(key: string): Room {
   const base: Room = { id: '', floor: 2, type: 'double', occupiedBy: null, guest: null, bookingId: null, checkoutDue: null, clean: true, cleanerInside: false, dirtySince: null, cleanBy: null, overdue: false, blocked: null, reserved: null, heldFor: null, repairing: false, repairQueued: false, qa: null, door: null };
   switch (key) {
@@ -207,7 +206,7 @@ function RoomDrawer({ room, onClose }: { room: Room | null; onClose: () => void 
   if (room.blocked) rows.push(['Closed because', cleanReason(room.blocked.reason) + (room.blocked.until ? `, until ${room.blocked.until}` : '')]);
   if (room.reserved) rows.push(['Kept free because', cleanReason(room.reserved)]);
 
-  // Hide a code that is no longer the latest one (for example changed on another screen).
+  // The code may have been changed on another screen.
   const visibleCode = shown && room.door && shown.version >= room.door.version ? shown.code : null;
   const canClean = !room.occupiedBy && !room.cleanerInside && !room.repairing;
   const formTitle = mode === 'repair' ? 'Report a fault' : mode === 'close' ? 'Close this room' : 'Keep this room free';

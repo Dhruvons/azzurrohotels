@@ -1,10 +1,6 @@
 import type { RoomType, Topic } from '../domain/types.js';
 
-/**
- * Generates one hotel day for the local simulator: overnight guests, arrivals with comments,
- * same-day bookings, changes, cancellations, guest messages and one mid-day notice.
- * Every item carries its hidden "truth" so the simulator can score the autopilot.
- */
+/** One random hotel day. Every item carries its hidden truth so the simulator can score the run. */
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -159,7 +155,6 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
   const kind = noticeKind ?? kinds[seed % kinds.length];
   const closedAllDay = kind === 'flood' ? [203, 204, 205] : [];
 
-  // Overnight guests already in the hotel at 06:00.
   const rooms = [...ROOM_NUMBERS].sort(() => r() - 0.5);
   const occupied = rooms.slice(0, 11);
   const dirtyAtStart = rooms.slice(11, 13);
@@ -186,8 +181,7 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
     });
   }
 
-  // Arrivals booked before today and during the day. Floor 1 has only five rooms, so the day
-  // never has more step-free guests than it can hold (at most three, one of them a family).
+  // At most three step-free guests: floor 1 has only five rooms.
   let stepFreeCount = 0;
   let stepFreeFamily = 0;
   const canStepFree = (type: RoomType) => stepFreeCount < 3 && (type !== 'family' || stepFreeFamily < 1);
@@ -195,7 +189,7 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
     stepFreeCount++;
     if (type === 'family') stepFreeFamily++;
   };
-  // Capacity: everyone who arrives stays the night, so the day must fit in the open rooms.
+  // Everyone who arrives stays the night, so the day must fit in the open rooms.
   const overnight = bookings.filter((b) => b.stayover && b.trueCheckout === null);
   const openRooms = ROOM_NUMBERS.filter((n) => !closedAllDay.includes(n));
   const cap = {
@@ -273,7 +267,6 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
   const arrivals = bookings.filter((b) => !b.stayover);
   const later = (min: number) => arrivals.filter((b) => (b.arrival ?? 0) > min);
 
-  // Changes: an arrival time moves; a future guest becomes step-free; sometimes a staying guest needs a bigger room.
   const a1 = pick(later(10 * 60));
   if (a1) {
     const at = Math.max(a1.createdAt + 5, (a1.arrival ?? 600) - between(90, 180));
@@ -294,14 +287,12 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
     schedule.push({ at: between(10 * 60, 15 * 60), kind: 'change', bookingId: s.id, fields: { room_type: 'double' }, shape: 'nested', justifiesMove: true });
   }
 
-  // Cancellations.
   const nCancel = between(1, 2);
   for (const b of later(11 * 60).filter((x) => x !== a1 && x !== a2).sort(() => r() - 0.5).slice(0, nCancel)) {
     schedule.push({ at: Math.max(b.createdAt + 10, (b.arrival ?? 700) - between(30, 150), 6 * 60 + 20), kind: 'cancel', bookingId: b.id });
   }
   const cancelled = new Set(schedule.filter((s) => s.kind === 'cancel').map((s) => (s as { bookingId: string }).bookingId));
 
-  // Guest messages, sent by guests who are in the hotel (or expected) at that time.
   const inRoomAt = (t: number) =>
     bookings.filter((b) => {
       if (cancelled.has(b.id)) return false;
@@ -343,7 +334,6 @@ export function generateScenario(seed: number, noticeKind?: NoticeKind): Scenari
     });
   }
 
-  // The mid-day notice.
   const nAt = between(12 * 60 + 15, 13 * 60 + 15);
   let notice: SimNoticeSeed;
   if (kind === 'flood') {

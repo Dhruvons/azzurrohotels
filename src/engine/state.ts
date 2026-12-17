@@ -28,9 +28,8 @@ export interface Notice {
 
 export interface MoveRequest {
   bookingId: string;
-  /** Only set when a person named the room; otherwise the allocator picks the best one. */
+  /** Only set when a person named the room. */
   toRoom: string | null;
-  /** Where the guest was when the move was asked for. */
   fromRoom: string | null;
   reason: string;
   deadline: number | null;
@@ -44,7 +43,6 @@ export interface CleaningRecord {
   finishedAt: number | null;
 }
 
-/** Everything the autopilot knows about the hotel right now. */
 export class HotelState {
   rooms = new Map<string, Room>();
   bookings = new Map<string, Booking>();
@@ -52,7 +50,6 @@ export class HotelState {
   notices: Notice[] = [];
   repairJobs: RepairJob[] = [];
   blocks = new Map<string, RoomBlock>();
-  /** Door codes created by reception, by room. */
   doorCodes = new Map<string, DoorCode>();
   reserved = new Map<string, { reason: string; noticeId: string | null; deadline: number | null }>();
   dirtySince = new Map<string, number>();
@@ -79,7 +76,7 @@ export class HotelState {
   roomsSyncedAtReal = 0;
   roomsSyncedHotel: number | null = null;
   alerts: { at: number; text: string; level: 'info' | 'warn' | 'critical' }[] = [];
-  /** Booking id → room we already re-confirmed once for a guest who was not checked in. */
+  /** Booking id → room we already confirmed a second time. */
   nudged = new Map<string, string>();
   counters = {
     arrivalAssignments: 0,
@@ -144,7 +141,6 @@ export class HotelState {
     return undefined;
   }
 
-  /** The room a guest is physically staying in, if any. */
   roomOfGuest(b: Booking): Room | undefined {
     for (const r of this.rooms.values()) {
       if (r.occupiedBy && this.bookingByOccupant(r.occupiedBy) === b) return r;
@@ -173,9 +169,8 @@ export class HotelState {
   }
 
   /**
-   * Another guest holding this room: a future guest it was assigned to, or a guest who has just
-   * arrived and checked in but does not show in the room list yet (it is refreshed every few
-   * seconds). With includeArrived=false only future guests count.
+   * Another guest this room is assigned to. The room list lags a few seconds, so by default this
+   * includes a guest who has arrived but does not show in it yet.
    */
   heldBy(roomId: string, except?: Booking, includeArrived = true): Booking | undefined {
     for (const b of this.bookings.values()) {

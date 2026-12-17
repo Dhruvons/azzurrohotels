@@ -10,8 +10,7 @@ const WORD_NUM: Record<string, number> = { no: 0, zero: 0, none: 0, one: 1, two:
 
 export function parseDeadline(text: string, now: number): number | null {
   const t = text.toLowerCase();
-  // "by / before / no later than" name the deadline; "until" usually says how long something lasts,
-  // so it is only used when nothing else is given.
+  // "until" usually says how long something lasts, so it only counts when no other deadline is given.
   const m =
     t.match(/\b(?:by|before|no later than|not later than|deadline(?: is)?:?|at the latest|latest by)\s+(\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?|noon|midday)/) ??
     t.match(/\bat\s+(\d{1,2}[:.]\d{2}\s*(?:am|pm|a\.m\.|p\.m\.)?|\d{1,2}\s*(?:am|pm)|noon|midday)/) ??
@@ -38,7 +37,6 @@ export function parseDeadline(text: string, now: number): number | null {
 
 const FLOOR_WORDS: Record<string, number> = { first: 1, ground: 1, second: 2, third: 3, fourth: 4, top: 4, '1st': 1, '2nd': 2, '3rd': 3, '4th': 4 };
 
-/** Fallback reading of a notice when no AI is available (or the AI fails). */
 export function noticePlanRules(text: string, now: number, state: HotelState): NoticePlan {
   const t = text.toLowerCase();
   const actions: NoticeAction[] = [];
@@ -69,15 +67,15 @@ export function noticePlanRules(text: string, now: number, state: HotelState): N
   const noEntry = /(do not enter|don'?t enter|no one (may|can|should) enter|keep (everyone|staff|cleaners) out|sealed|no access|must not enter|nobody (may|can) enter|off limits)/.test(t);
   const closing = (rooms.length > 0 || floors.size > 0) && hazard;
   if (closing) {
-    // Named rooms win over a floor mentioned as context ("floor 2: rooms 203-205").
+    // "floor 2: rooms 203-205" means those three rooms, not the whole floor.
     actions.push({ type: 'close_rooms', rooms, floors: rooms.length ? [] : [...floors], move_guests_out: moveOut, allow_cleaning: !noEntry, until, reason: sentenceWith(rooms) });
-    // "empty and clean" / "ready": moving guests out leaves rooms dirty, so clean them for the deadline too.
+    // Moving guests out leaves rooms dirty, so clean them before the deadline too.
     if (!noEntry && /\b(clean|ready|prepared|spotless)\b/.test(t)) {
       actions.push({ type: 'clean_rooms', rooms, floors: rooms.length ? [] : [...floors], reason: sentenceWith(rooms) });
     }
   }
   if (/cleaner/.test(t) && /(sick|ill\b|went home|gone home|left|unavailable|off\b|absent|only (one|1)|one cleaner|1 cleaner|short)/.test(t)) {
-    // "only one cleaner" / "down to 1 cleaner" say the new number; "one of our two cleaners is sick" means one fewer.
+    // "only one cleaner" is the new number; "one of our two cleaners is sick" means one fewer.
     const m =
       t.match(/\b(?:only|just|down to|left with|now have|now only have|there is|there are)\s+(no|zero|one|two|three|a single|1|2|3)\s+cleaners?\b/) ??
       t.match(/\b(no|zero|one|two|three|1|2|3)\s+cleaners?\s+(?:left|available|on duty|working|today|from now)/);
@@ -113,12 +111,7 @@ export function noticePlanRules(text: string, now: number, state: HotelState): N
   };
 }
 
-/**
- * The mid-day notice: read it (AI, rules fallback), turn it into concrete steps the autopilot
- * runs (close rooms, move guests, change staff numbers, extra cleaning or repairs, keep rooms
- * free), then track every step against the deadline. Anything the software cannot do becomes
- * a manual task on the dashboard. The operator can re-plan with an instruction in plain words.
- */
+/** Turns the notice into steps and tracks them against the deadline. What software cannot do becomes a manual task. */
 export class NoticeService {
   private warnedDeadline = new Set<string>();
 
@@ -204,7 +197,6 @@ export class NoticeService {
       const c = canonicalRoom(r);
       if (c && s.rooms.has(c)) set.add(c);
     }
-    // A floor only counts when no rooms are named; "rooms 203-205 on floor 2" means those three.
     if (!set.size) for (const f of a.floors ?? []) for (const r of s.rooms.values()) if (r.floor === Number(f)) set.add(r.id);
     return [...set].sort();
   }
@@ -264,7 +256,7 @@ export class NoticeService {
           break;
         }
         case 'clean_rooms': {
-          // "Clean again" means a fresh clean; otherwise a room that is already clean and empty is fine.
+          // "Clean again" means a fresh clean, even if the room is already clean.
           const again = /\b(again|re-?clean|deep|disinfect|sanitis|sanitiz|thorough)/i.test(`${reason} ${n.text}`);
           const already: string[] = [];
           for (const r of rooms) {
@@ -311,8 +303,7 @@ export class NoticeService {
             step('operator_task', `Move guest ${a.booking_id ?? '?'} (not found)`, 'manual');
             break;
           }
-          // A room the AI suggests is only its guess, so the allocator picks; a room named in the
-          // notice or by the duty manager is an order.
+          // A room the AI suggests is only a guess; one named in the notice or by the manager is an order.
           const suggested = canonicalRoom(a.to_room ?? null);
           const to = suggested && `${n.text} ${n.history.join(' ')}`.includes(suggested) ? suggested : null;
           s.moveRequests.push({ bookingId: b.id, toRoom: to, fromRoom: s.roomOfGuest(b)?.id ?? null, reason: `notice: ${reason}`, deadline: n.deadline, done: false });
@@ -326,7 +317,6 @@ export class NoticeService {
     return added;
   }
 
-  /** Re-checks every open step; a notice is done when all its steps are. */
   tick(now: number): void {
     const s = this.engine.state;
     for (const n of s.notices) {

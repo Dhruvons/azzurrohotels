@@ -1,10 +1,7 @@
 import { parseDateTime } from '../domain/time.js';
 import { type Booking, type BookingStatus, type Room, type RoomType, typeFromRoomNumber } from '../domain/types.js';
 
-/**
- * The hotel system is old and its answers are not documented in detail, so everything that
- * comes back is normalised here. Unknown shapes degrade gracefully instead of crashing.
- */
+/** The answers are not documented in detail, so unknown shapes must not crash the run. */
 
 export function asArray(data: unknown, ...keys: string[]): any[] {
   if (Array.isArray(data)) return data;
@@ -109,7 +106,7 @@ export type BookingFields = Partial<
   >
 >;
 
-/** Only the fields that are present in `raw` (used for booking.changed partial updates). */
+/** Only the fields present in raw, because booking.changed sends partial updates. */
 export function extractBookingFields(raw: Record<string, any>, today: string | null = null): BookingFields {
   const f: BookingFields = {};
   const has = (k: string) => Object.prototype.hasOwnProperty.call(raw, k);
@@ -165,7 +162,7 @@ export function normalizeEvent(raw: unknown): HotelEvent | null {
   const digits = String(id).match(/\d+/g);
   return {
     id: String(id),
-    // "E12" -> 12, so events can be put back in order if the old system sends them shuffled.
+    // "E12" -> 12
     seq: Number.isFinite(Number(id)) ? Number(id) : digits ? Number(digits.join('')) : null,
     type: String(o.type ?? o.event ?? o.name ?? '').toLowerCase(),
     at: parseDateTime(o.occurred_at ?? o.time ?? o.hotel_time).minutes,
@@ -184,7 +181,6 @@ export function nextCursor(data: unknown, events: HotelEvent[], current: string 
   return current;
 }
 
-/** Reads "is the day finished?" from /status, whatever shape it has. */
 export function parseStatus(data: unknown): { finished: boolean; running: boolean; text: string } {
   if (!data || typeof data !== 'object') return { finished: false, running: false, text: String(data ?? '') };
   const o = data as Record<string, any>;

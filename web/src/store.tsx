@@ -20,7 +20,6 @@ interface HotelContext {
 
 const Ctx = createContext<HotelContext | null>(null);
 
-/** Keeps a live copy of the hotel (server-sent events) and runs manual actions with a toast. */
 export function HotelProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Snapshot | null>(null);
   const [connection, setConnection] = useState<Connection>('connecting');

@@ -15,10 +15,7 @@ export const who = (b: Booking | undefined | null): string => (b ? `${b.guest ||
 
 const STATUS_RANK: Record<BookingStatus, number> = { expected: 0, staying: 1, departed: 2, gone: 2, cancelled: 2 };
 
-/**
- * Applies booking fields. Events and our own actions are fresher than the hourly booking report,
- * so the report never overwrites a field that an event has set, and never moves a status backwards.
- */
+/** Events are fresher than the hourly report, so the report never overwrites what an event has set or moves a status back. */
 export function applyBookingFields(b: Booking, fields: BookingFields, at: number, source: 'event' | 'report'): string[] {
   const changed: string[] = [];
   if (fields.roomType) b.detailsKnown = true;
@@ -37,7 +34,7 @@ export function applyBookingFields(b: Booking, fields: BookingFields, at: number
   return changed;
 }
 
-/** booking.changed can describe "what changed" in several shapes; flatten them to API field names. */
+/** booking.changed comes in several shapes. */
 export function extractChanges(d: Record<string, any>): Record<string, any> {
   const out: Record<string, any> = {};
   const unwrap = (v: any) =>
@@ -70,7 +67,7 @@ function bookingFrom(engine: Engine, d: Record<string, any>): Booking | undefine
   const apiId = bookingIdOf(d);
   if (apiId === null) return undefined;
   const b = engine.state.ensureBooking(String(apiId), apiId);
-  // The old system sometimes loses a "booking created" event. Ask for the details straight away.
+  // The first time we hear of this booking, so fetch its details.
   if (b.detailsKnown === false && !engine.state.catchingUp) void engine.lookupBooking(b);
   return b;
 }
@@ -88,7 +85,7 @@ export function applyEvent(engine: Engine, e: HotelEvent, replay: boolean): void
       if (apiId === null) return;
       const b = state.ensureBooking(String(apiId), apiId);
       const fields = extractBookingFields(raw, engine.clock.date);
-      // If its cancellation was already seen, a "created" event must not bring the booking back.
+      // A cancelled booking stays cancelled, even when its "created" event arrives later.
       if (b.status === 'cancelled') delete fields.status;
       applyBookingFields(b, fields, at, 'event');
       b.createdAt ??= at;

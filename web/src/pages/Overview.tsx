@@ -24,7 +24,7 @@ export function Overview() {
   const openRepairs = data.repairs.filter((j) => j.status === 'queued' || j.status === 'dispatched');
   const left = data.arrivals.filter((a) => a.state === 'left').length;
 
-  // Things a person should look at, most urgent first.
+  // most urgent first
   const attention: Attention[] = [];
   for (const a of waiting)
     attention.push({ tone: (a.waitedMin ?? 0) >= 15 ? 'red' : 'amber', text: `${a.guest || a.id} is waiting for a room (${a.waitedMin ?? 0} min). Guests leave after 30 minutes.`, to: '/guests', action: 'Choose a room' });
@@ -36,7 +36,7 @@ export function Overview() {
     attention.push({ tone: 'amber', text: `${data.qa.summary.reviewQueue} staff photo(s) need your check. AI was not sure the work is done.`, to: '/photos', action: 'Review photos' });
   for (const m of unanswered.filter((x) => x.error))
     attention.push({ tone: 'red', text: `Reply to ${m.guest} failed: ${m.error}`, at: m.receivedAt, to: '/messages', action: 'Reply yourself' });
-  // Critical alerts stay in the log; here only the last half hour, so handled ones drop off.
+  // Only the last half hour, so handled alerts drop off. The log keeps them all.
   const minutes = (hhmm: string) => {
     const m = hhmm.match(/^(\d{1,2}):(\d{2})$/);
     return m ? Number(m[1]) * 60 + Number(m[2]) : -Infinity;

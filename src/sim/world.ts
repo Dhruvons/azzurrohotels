@@ -12,9 +12,8 @@ import {
 } from './scenario.js';
 
 /**
- * A local stand-in for the hotel system: same endpoints, same rules, plus the awkward parts of an
- * old system (rate limit, random 500s, slow answers, an hourly booking report that lags behind).
- * At the end of the day it scores the run with the same weights as the task.
+ * Local stand-in for the hotel system, including the rate limit, random 500s, slow answers and a
+ * booking report that lags behind. Scores the day with the same weights as the task.
  */
 
 const RANK: Record<RoomType, number> = { single: 1, double: 2, family: 3 };
@@ -52,7 +51,6 @@ export interface SimOptions {
   slow: number;
   noticeKind?: NoticeKind;
   timeFormat?: 'hhmm' | 'iso';
-  /** Bookings per page of the booking report. */
   pageSize?: number;
 }
 
@@ -326,7 +324,7 @@ export class SimWorld {
         rooms: [...this.rooms.values()].map((r) => ({ room: r.room, floor: r.floor, type: r.type, occupied_by: r.occupied_by, clean: r.clean, cleaner_inside: r.cleaner_inside })),
       });
     } else if (route === 'GET /bookings') {
-      // Like the real system: 8 bookings per answer.
+      // same page size as the real system
       const size = this.opts.pageSize ?? 8;
       const page = Math.max(1, Number(query.get('page') ?? 1) || 1);
       res = ok({ bookings: this.report.bookings.slice((page - 1) * size, page * size) });

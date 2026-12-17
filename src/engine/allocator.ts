@@ -20,13 +20,8 @@ export interface Candidate {
 }
 
 /**
- * Room allocation.
- * 1. Guests standing at the desk get the best free, clean, suitable room immediately.
- * 2. Guests who must move (room closed by a notice, booking changed, guest asked) are moved.
- * 3. Guests arriving soon get a ready room in advance, so check-in is instant even if the
- *    hotel system is slow at that moment. Pre-assignments can be changed freely until the guest
- *    arrives (that is not a move).
- * Bigger rooms and floor-1 rooms are kept for the guests who will need them later in the day.
+ * Guests at the desk come first, then guests who must move, then rooms in advance for the next
+ * arrivals. Changing an assigned room before the guest arrives is not a move.
  */
 export class Allocator {
   private recheck = new Map<string, string>();
@@ -42,7 +37,6 @@ export class Allocator {
     return b.expectedArrivalOverride ?? b.arrivalTime ?? now;
   }
 
-  /** Free, clean, unblocked, not held for someone else. */
   available(room: Room, forBooking: Booking | null, now: number): boolean {
     const s = this.engine.state;
     if (!room.clean || room.cleanerInside || s.pendingCleaning.has(room.id)) return false;
@@ -88,7 +82,6 @@ export class Allocator {
     return [];
   }
 
-  /** How short each room type (and floor 1) will be for the rest of the day. */
   pressure(now: number): Pressure {
     const s = this.engine.state;
     const demand: Record<RoomType, number> = { single: 0, double: 0, family: 0 };
@@ -123,10 +116,7 @@ export class Allocator {
     };
   }
 
-  /**
-   * Lookahead: plays out who else still needs a room today and returns how badly they would be
-   * served if `taken` were used now (0 = everyone still gets a room that fits them).
-   */
+  /** Plays out who still needs a room today if `taken` is used now. 0 = everyone still gets one that fits. */
   shortfall(taken: Room | null, self: Booking, now: number): number {
     const s = this.engine.state;
     const pool: Room[] = [];
@@ -172,7 +162,6 @@ export class Allocator {
     return penalty;
   }
 
-  /** Picks among the best candidates the one that leaves later guests best off. */
   choose(b: Booking, cands: Candidate[], now: number): (Candidate & { harm: number }) | null {
     if (!cands.length) return null;
     const level = cands[0].relax;
@@ -188,7 +177,6 @@ export class Allocator {
     return best;
   }
 
-  /** Guests currently in a room that they must leave. */
   requiredMoves(now: number): { booking: Booking; reason: string; from: Room; deadline: number | null }[] {
     const s = this.engine.state;
     const out: { booking: Booking; reason: string; from: Room; deadline: number | null }[] = [];
@@ -249,7 +237,7 @@ export class Allocator {
         if (b && b.status !== 'staying') req.done = true;
         continue;
       }
-      // Already out of the room the notice was about (the closing moved them): a second move has no reason.
+      // Already moved, for example because the room was closed.
       if ((req.toRoom && req.toRoom === from.id) || (!req.toRoom && req.fromRoom && req.fromRoom !== from.id)) {
         req.done = true;
         continue;
@@ -276,9 +264,8 @@ export class Allocator {
     if (b.room) {
       const r = s.rooms.get(b.room);
       if (r && this.available(r, b, now) && hardViolations(r, needOf(b), 2).length === 0) {
-        // The room is ready, so the hotel system should check them in by itself. If the room list
-        // still shows it empty well after arrival, the hotel did not accept the room for this
-        // booking (usually it is too small): confirm once, then give up on that room.
+        // Still shown empty well after arrival: the hotel did not accept this room, usually because it is
+        // too small. Confirm once, then give up on it.
         const since = Math.max(b.arrivedAt ?? now, b.fieldUpdatedAt.room ?? 0);
         const syncedAfter = s.roomsSyncedHotel !== null && s.roomsSyncedHotel > since + 2;
         const nudged = s.nudged.get(b.id) === r.id;
@@ -297,8 +284,7 @@ export class Allocator {
       }
     }
     if (b.detailsKnown === false) {
-      // We do not know what they booked (the hotel lost the event). Ask again, and meanwhile give
-      // the largest free room, step-free if possible, so the hotel can check them in whatever it was.
+      // Booking details unknown: the largest free room fits whatever they booked.
       await this.engine.lookupBooking(b);
       if (b.detailsKnown === false) {
         const minRank = Math.min(3, b.minRank ?? 1);
@@ -313,8 +299,7 @@ export class Allocator {
     if (this.engine.comments.pending(b) && waited < 4) return;
     const cands = this.candidates(b, now, { pressure });
     if (cands.length && cands[0].relax > 0) {
-      // Only a room that misses one of the guest's wishes is free. If a room that fits fully is
-      // being cleaned and will be ready well before they would give up, wait for it.
+      // Wait if a room that fits fully comes out of cleaning in time.
       const soon = this.readySoon(b, now);
       if (soon !== null && waited + soon <= 22) {
         this.warnNoRoom(b, now, `${who(b)}: a room that fits all their needs is ready in about ${Math.ceil(soon)} min - holding for it`);
@@ -333,7 +318,7 @@ export class Allocator {
   private async preassign(b: Booking, now: number, pressure: Pressure): Promise<void> {
     const s = this.engine.state;
     if (s.inflight.has(`assign:${b.id}`)) return;
-    // Without the booked type any choice is a guess; on arrival they get a room that fits any booking.
+    // Without the booked type any choice is a guess.
     if (b.detailsKnown === false) return;
     const need = needOf(b);
     if (b.room) {
@@ -351,13 +336,11 @@ export class Allocator {
     const pick = this.choose(b, this.candidates(b, now, { pressure }), now);
     if (!pick) return;
     if (b.room === pick.room.id) return;
-    // A compromise (a missed wish, or a room a later guest needs more) is only locked in when the
-    // guest is close; until then rooms keep freeing up and housekeeping works on a better one.
+    // More rooms free up until then, so a compromise is only locked in shortly before arrival.
     if ((pick.relax > 0 || pick.harm > 0) && !b.room && this.needTime(b, now) - now > 40) return;
     await this.engine.assign(b, pick.room, this.describe(b, pick), 'preassign');
   }
 
-  /** Minutes until a room that fully fits this guest comes out of cleaning, if one is being cleaned. */
   readySoon(b: Booking, now: number): number | null {
     const s = this.engine.state;
     const need = needOf(b);
@@ -386,7 +369,7 @@ export class Allocator {
     return ok;
   }
 
-  /** Free a ready room for someone who needs it now by moving a later arrival's pre-assignment. */
+  /** Takes a room held for a later arrival, if that guest can get another one. */
   private async steal(b: Booking, now: number): Promise<boolean> {
     const s = this.engine.state;
     const need = needOf(b);
@@ -400,7 +383,7 @@ export class Allocator {
         if (hardViolations(r, need, relax).length) continue;
         const holderLevel = ([0, 1, 2] as RelaxLevel[]).find((l) => hardViolations(r, needOf(h), l).length === 0) ?? 2;
         const alt = this.candidates(h, now, { exclude: r.id });
-        // Never make the later guest worse off than they are now.
+        // Never make the later guest worse off.
         if (!alt.length || alt[0].relax > holderLevel) continue;
         if (!(await this.engine.assign(h, alt[0].room, `moved booking to free room ${r.id} for a guest at the desk`, 'preassign'))) continue;
         return this.engine.assign(b, r, `${r.type}, floor ${r.floor} (freed from a later arrival)`, 'arrival');
@@ -417,7 +400,6 @@ export class Allocator {
     this.engine.state.alert(now, text, 'warn');
   }
 
-  /** Used by the dashboard for manual moves: suitable rooms for a booking, best first. */
   suggestions(b: Booking, now: number): { room: string; relax: number; cost: number }[] {
     const from = this.engine.state.roomOfGuest(b);
     return this.candidates(b, now, { exclude: from?.id, pressure: NO_PRESSURE })

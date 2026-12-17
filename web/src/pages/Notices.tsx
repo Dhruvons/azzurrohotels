@@ -4,7 +4,7 @@ import { useHotel } from '../store';
 import type { Notice } from '../types';
 import { Badge, Button, Card, Drawer, Empty, Field, Input, Textarea, useSubmit } from '../ui';
 
-/** Step details are partly internal markers; show them in plain words. */
+/** Some step details are internal markers. */
 function stepDetail(detail: string): string {
   if (!detail) return '';
   if (detail === 'evacuate') return 'Guests in these rooms are moved to other suitable rooms.';

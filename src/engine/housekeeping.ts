@@ -14,10 +14,8 @@ export interface CleaningPlanItem {
 }
 
 /**
- * Housekeeping scheduler (2 cleaners, 30 min per room, every dirty room within 4 hours).
- * Each dirty room gets a "latest start" time: the earlier of its 4-hour limit and the moment a
- * guest will need it. Free cleaners always take the room with the earliest latest start.
- * A cleaner is never sent into a room where a guest is staying.
+ * Each dirty room gets a latest start time: its 4-hour limit, or earlier if a guest needs the room.
+ * The earliest one is cleaned first. Nobody is sent into a room where a guest is staying.
  */
 export class Housekeeping {
   constructor(private readonly engine: Engine) {}
@@ -95,10 +93,7 @@ export class Housekeeping {
       .sort((a, b) => a.latestStart - b.latestStart || Number(b.room) - Number(a.room));
   }
 
-  /**
-   * Plays the rest of the day forward: guests who need a room are matched to rooms that are
-   * already ready; whoever is left over claims a dirty room, which then becomes urgent.
-   */
+  /** Matches coming guests to ready rooms. Whoever is left over makes a dirty room urgent. */
   private shortage(now: number, dirty: Room[]): Map<string, { at: number; why: string }> {
     const s = this.engine.state;
     const alloc = this.engine.allocator;
@@ -135,8 +130,7 @@ export class Housekeeping {
       });
       return best;
     };
-    // For each guest: a ready room that fits fully, else a dirty room that fits fully (which then
-    // becomes urgent), and only then a compromise.
+    // A ready room that fits fully, else a dirty one that does, and only then a compromise.
     for (const d of demand) {
       for (const relax of [0, 1, 2] as RelaxLevel[]) {
         const i = pickBest(pool, d.b, relax, d.exclude);

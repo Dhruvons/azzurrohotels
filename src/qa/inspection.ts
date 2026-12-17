@@ -64,12 +64,8 @@ export interface ChatMessage {
 const MEDIA: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 /**
- * Photo proof of work. After a room is cleaned (or a fault repaired) staff send one photo
- * through the staff chat (or WhatsApp). A vision model checks it against the hotel checklist:
- *   - clearly done          → approved automatically
- *   - clearly not done      → sent back to the staff member with the reasons
- *   - unclear / no AI / bad photo / no photo in time → human review queue for the supervisor
- * Nothing is approved without either the AI being confident or a person saying yes.
+ * Staff send a photo after a clean or a repair. Clearly done is approved, clearly not done goes back
+ * to the staff member, and everything else goes to a person.
  */
 export class InspectionService {
   readonly inspections: Inspection[] = [];
@@ -77,7 +73,7 @@ export class InspectionService {
   private seq = 0;
   private chatSeq = 0;
   private notifiers: ((m: ChatMessage, inspection?: Inspection) => void)[] = [];
-  /** QA becomes active once staff send the first photo (or when rooms are gated on QA). */
+  /** Set by the first photo, or when rooms must pass the photo check. */
   active = false;
   readonly photoDir: string;
 
@@ -142,7 +138,7 @@ export class InspectionService {
     );
   }
 
-  /** Room gate (only used when QA_GATE_ROOMS=true): a room is released once its last cleaning photo is approved. */
+  /** Only used with QA_GATE_ROOMS=true. */
   roomReleased(room: string): boolean {
     const latest = [...this.inspections].reverse().find((i) => i.room === room && i.kind === 'cleaning');
     return !latest || latest.status === 'approved';

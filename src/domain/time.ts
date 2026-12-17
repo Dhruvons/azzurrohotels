@@ -1,8 +1,4 @@
-/**
- * Hotel time helpers. Internally every time is "minutes since midnight of the hotel day"
- * (06:00 = 360, 22:00 = 1320). The API format is not fixed, so parsing is forgiving:
- * "14:30", "2:30 pm", "2026-12-17T14:30:00", 870, {hour: 14, minute: 30} all work.
- */
+/** Every time is minutes since midnight of the hotel day (06:00 = 360). */
 
 export const DAY_START = 6 * 60;
 export const DAY_END = 22 * 60;
@@ -59,10 +55,7 @@ export function formatClock(minutes: number | null | undefined): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-/**
- * Tracks hotel time from the hotel_time field that every API answer carries, and estimates
- * how fast the hotel clock runs compared with the real clock (practice ~80x, final ~32x).
- */
+/** Follows hotel_time and estimates how fast the hotel clock runs (practice about 80x, final about 32x). */
 export class HotelClock {
   private samples: { real: number; hotel: number }[] = [];
   date: string | null = null;
@@ -102,7 +95,6 @@ export class HotelClock {
     return Math.max(0, (last.hotel - first.hotel) / dt);
   }
 
-  /** Best estimate of the current hotel time (minutes since midnight). */
   now(realMs = Date.now()): number {
     const last = this.samples[this.samples.length - 1];
     if (!last) return DAY_START;
@@ -110,7 +102,6 @@ export class HotelClock {
     return last.hotel + this.rate * ahead;
   }
 
-  /** Real seconds until a hotel time, using the measured clock speed. */
   realSecondsUntil(hotelMinutes: number, realMs = Date.now()): number | null {
     const r = this.rate;
     if (!r) return null;

@@ -3,13 +3,8 @@ import type { Engine } from '../engine/engine.js';
 import { httpLabel } from '../util/errors.js';
 
 /**
- * Optional WhatsApp channel for staff (Meta WhatsApp Cloud API). Off unless WHATSAPP_ENABLED=true.
- *
- * Staff send a photo with the room number as caption to the hotel's WhatsApp number. Meta calls
- * our webhook; we check the signature, download the photo, run the same AI photo check as the
- * web staff chat, and answer the sender on WhatsApp with the result. Only numbers listed in
- * WHATSAPP_STAFF_NUMBERS are accepted. The webhook must be reachable from the internet
- * (for a local PC use a tunnel such as ngrok or cloudflared).
+ * Optional WhatsApp channel for staff photos (Meta Cloud API), off unless WHATSAPP_ENABLED=true.
+ * Meta must be able to reach the webhook, so a local PC needs a tunnel such as ngrok or cloudflared.
  */
 export class WhatsAppAdapter {
   constructor(
@@ -25,7 +20,7 @@ export class WhatsAppAdapter {
     return this.cfg.enabled && !!this.cfg.accessToken && !!this.cfg.phoneNumberId;
   }
 
-  /** GET verification handshake from Meta. */
+  /** Meta's GET handshake. */
   verify(q: URLSearchParams): { status: number; body: string } {
     if (!this.cfg.enabled || !this.cfg.verifyToken) return { status: 404, body: 'WhatsApp is not enabled' };
     if (q.get('hub.mode') === 'subscribe' && q.get('hub.verify_token') === this.cfg.verifyToken) {
@@ -43,7 +38,7 @@ export class WhatsAppAdapter {
     return crypto.timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(expected, 'hex'));
   }
 
-  /** POST from Meta. Answers 200 at once (Meta expects a quick answer) and works in the background. */
+  /** Meta expects an answer at once, so the photo is handled in the background. */
   receive(raw: Buffer, signature: string | undefined): { status: number; body: unknown } {
     if (!this.enabled) return { status: 404, body: { error: 'WhatsApp is not enabled' } };
     if (!this.signatureValid(raw, signature)) return { status: 401, body: { error: 'bad signature' } };

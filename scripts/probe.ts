@@ -1,9 +1,4 @@
-/**
- * Read-only check of the hotel system: calls each GET endpoint once, prints what came back and
- * how the autopilot reads it. Run it once at the start of a practice day to confirm the formats.
- *
- *   npm run probe
- */
+/** Calls each GET endpoint once and prints what came back (read-only): npm run probe */
 import fs from 'node:fs';
 import path from 'node:path';
 import { HotelApi } from '../src/api/client.js';

@@ -37,7 +37,7 @@ function stamp(): string {
 
 let SECRETS: string[] = [];
 
-/** Registers secret values (API keys, tokens) that must never appear in logs or on screen. */
+/** Keys and tokens that must never appear in the log or on screen. */
 export function registerSecrets(values: string[]): void {
   SECRETS = [...new Set(values.filter((v) => v && v.length >= 8))].sort((a, b) => b.length - a.length);
 }
@@ -48,7 +48,6 @@ export function redact(text: string): string {
   return out;
 }
 
-/** Console + JSON-lines audit log. Every decision the autopilot makes is written to logs/. */
 export class Logger {
   private stream: fs.WriteStream | null = null;
   private clockLabel: () => string = () => '';
@@ -95,7 +94,6 @@ export class Logger {
   error(msg: string, data?: unknown): void {
     this.write('error', 'error', msg, data);
   }
-  /** A business event (assign, clean, reply...) shown in colour. */
   event(kind: string, msg: string, data?: unknown): void {
     this.write(kind === 'error' ? 'error' : kind === 'warn' ? 'warn' : 'info', kind, msg, data);
   }

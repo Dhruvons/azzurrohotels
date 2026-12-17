@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Minimal .env loader (no dependency). Real environment variables win over the file. */
+/** Real environment variables win over the .env file. */
 export function loadDotEnv(file = path.join(ROOT, '.env')): void {
   if (!fs.existsSync(file)) return;
   const text = fs.readFileSync(file, 'utf8');
@@ -44,7 +44,6 @@ export type AiProviderKind = 'none' | 'anthropic' | 'openai' | 'gemini';
 export interface AiConfig {
   provider: AiProviderKind;
   label: string;
-  /** The .env setting that holds the key, named in error messages. */
   envName: string;
   apiKey: string | null;
   baseUrl: string;
@@ -53,15 +52,11 @@ export interface AiConfig {
   visionModel: string;
   timeoutMs: number;
   maxConcurrent: number;
-  /** True when AI_PROVIDER names this provider: it is then tried first for every job. */
+  /** Named in AI_PROVIDER: tried first for every job. */
   preferred: boolean;
 }
 
-/**
- * Every AI key found in the environment becomes a provider. All keys live in .env only.
- * Groq, OpenAI, OpenRouter and Ollama use the OpenAI-compatible API; Gemini and Anthropic are
- * called natively. AI_PROVIDER (optional) puts one provider first for every job.
- */
+// Groq, OpenAI, OpenRouter and Ollama share the OpenAI-compatible API; Gemini and Anthropic have their own.
 function detectAiProviders(): AiConfig[] {
   const timeoutMs = num('AI_TIMEOUT_MS', 9000);
   const maxConcurrent = num('AI_MAX_CONCURRENT', 3);
@@ -161,7 +156,7 @@ export interface Config {
   cleaners: number;
   repairStaff: number;
   autopilot: boolean;
-  /** First AI provider (timeouts etc.); all providers are in aiProviders. */
+  /** The first of aiProviders. */
   ai: AiConfig;
   aiProviders: AiConfig[];
   dashboard: { enabled: boolean; host: string; port: number; token: string | null; open: boolean };
@@ -233,7 +228,6 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   return { ...cfg, ...overrides };
 }
 
-/** Every secret value in the configuration, so logs can blank them out. */
 export function secretsOf(cfg: Config): string[] {
   return [cfg.apiKey, cfg.dashboard.token, cfg.whatsapp.accessToken, cfg.whatsapp.appSecret, cfg.whatsapp.verifyToken, ...cfg.aiProviders.map((p) => p.apiKey)].filter(
     (x): x is string => !!x && x.length >= 8 && x !== 'ollama',

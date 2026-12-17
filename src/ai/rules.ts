@@ -1,10 +1,7 @@
 import { parseClock } from '../domain/time.js';
 import { NO_REQUIREMENTS, type Requirements, type RoomType, type Topic, typeRank } from '../domain/types.js';
 
-/**
- * Rule-based understanding of guest text. Used when no AI key is set, when the AI is slow or
- * down, and as a safety net on top of the AI (refund and safety words always escalate).
- */
+/** Keyword rules for guest text. Used without AI and as a safety net on top of it: refund and safety words always escalate. */
 
 function norm(text: string): string {
   return (
@@ -68,8 +65,7 @@ function findTime(t: string): number | null {
   return parseClock(m[0].replace('.', ':'));
 }
 
-// A few words in Spanish, French, German and Italian, so the most important messages are still
-// recognised when no AI is available.
+// Spanish, French, German and Italian
 const F_SAFETY =
   /(herid[oa]s?|sangr(e|ando)|incendio|\bfuego\b|\bhumo\b|olor a gas|me ca[ií]|se cay[oó]|bless[ée]|saigne|incendie|\bfeu\b|fum[ée]e|odeur de gaz|(suis|est|sont) tomb[ée]|verletzt|\bblut|feuer|rauch|gasgeruch|gest[üu]rzt|ferit[oa]|sanguin|\bfumo\b|odore di gas|cadut[oa])/;
 const F_REFUND =
@@ -110,7 +106,6 @@ export function classifyMessageRules(text: string): RuleTriage {
   };
 }
 
-/** Rule-based reading of a booking comment (or message) for anything that changes which room suits the guest. */
 export function requirementsFromTextRules(text: string, booked: { roomType: RoomType; children: number }): Requirements {
   const t = norm(text);
   const r: Requirements = { ...NO_REQUIREMENTS };
@@ -152,8 +147,7 @@ export function requirementsFromTextRules(text: string, booked: { roomType: Room
       if (m) {
         const v = m[1] ?? m[2];
         const f = words[v] ?? Number(v);
-        // "floor 3 or higher", "3rd floor or above", "not below the third floor" -> floors 3 and 4;
-        // "floor 2 or lower", "no higher than the second floor" -> floors 1 and 2.
+        // "floor 3 or higher" -> floors 3 and 4, "floor 2 or lower" -> floors 1 and 2
         const up = /\b(or (higher|above|up|more)|and (higher|above|up)|or any higher|at least|not below|no lower than|minimum|min\.?)\b/.test(t) || /\babove (the )?(floor|(first|second|third|1st|2nd|3rd) floor)/.test(t);
         const down = /\b(or (lower|below|less)|and (lower|below)|at most|not above|no higher than|maximum|max\.?)\b/.test(t);
         const above = /\babove (the )?(floor (one|two|three|[1-3])|(first|second|third|1st|2nd|3rd) floor)\b/.test(t) && !/\bor above\b/.test(t);
@@ -178,7 +172,6 @@ export function requirementsFromTextRules(text: string, booked: { roomType: Room
     notes.push(`room ${r.preferredRooms.join('/')}`);
   }
 
-  // Party size → room type.
   let minType: RoomType | null = null;
   const kidsCount = (() => {
     const m = t.match(/\b(two|three|four|2|3|4) (kids|children|little ones|boys|girls|sons|daughters|teenagers)\b/);
@@ -222,7 +215,7 @@ export function requirementsFromTextRules(text: string, booked: { roomType: Room
 const MONEY_WORDS =
   /\b(refund\w*|reimburs\w*|compensat\w*|money back|discount\w*|credit\w*|voucher\w*|free (night|stay|upgrade|of charge|breakfast|drink|meal)|complimentary|waive\w*|no charge|on the house|we('ll| will) (pay|cover)|reduce (your|the) (bill|price|rate)|cashback|reduction)\b/i;
 
-/** True when a drafted reply talks about money in any way; such drafts are replaced by a safe template. */
+/** Drafts that mention money are replaced by a safe template. */
 export function mentionsMoney(text: string): boolean {
   return MONEY_WORDS.test(text);
 }

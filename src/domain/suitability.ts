@@ -1,11 +1,8 @@
 import { type Booking, type Requirements, type Room, type RoomType, typeRank } from './types.js';
 
 /**
- * Which rooms suit a booking, and how good each choice is. Pure functions, unit-tested.
- *
- * Hard rules from the hotel (never relaxed): room type >= booked type, step_free guests on floor 1.
- * Needs from the guest's own words (comment / message) are hard too, but can be relaxed one
- * level at a time if no room satisfies them - a room that misses a wish beats no room at all.
+ * Never relaxed: room type >= booked type, step-free guests on floor 1.
+ * A guest's own wishes can be relaxed, because a room that misses a wish beats no room at all.
  */
 
 export interface Need {
@@ -36,7 +33,7 @@ export function needOf(b: Pick<Booking, 'roomType' | 'stepFree' | 'children' | '
   const bookedRank = Math.max(typeRank(b.roomType), b.detailsKnown === false ? Math.min(3, b.minRank ?? 1) : 0);
   const minRank = Math.max(bookedRank, ...reqs.map((r) => typeRank(r.minType)));
   const wishStepFree = reqs.some((r) => r.stepFree);
-  // The latest words win for floors: a message overrides the booking comment.
+  // A message overrides the booking comment.
   const msg = b.messageReq?.affectsRoom ? b.messageReq : null;
   const com = b.commentReq?.affectsRoom ? b.commentReq : null;
   let allowedFloors = msg?.allowedFloors ?? com?.allowedFloors ?? null;
@@ -83,18 +80,14 @@ export function hardViolations(room: Pick<Room, 'floor' | 'type'>, n: Need, rela
 }
 
 export interface Pressure {
-  /** How much the future needs each room type (0 = plenty, 2 = very short). */
+  /** 0 = plenty left, 2 = very short. */
   type: Record<RoomType, number>;
-  /** How much the future needs floor-1 rooms for step-free guests. */
   floor1: number;
 }
 
 export const NO_PRESSURE: Pressure = { type: { single: 0, double: 0, family: 0 }, floor1: 0 };
 
-/**
- * Lower is better. Keeps bigger rooms and floor-1 rooms for the guests who will need them,
- * and honours soft wishes (a requested room, floor, quiet room, being near friends).
- */
+/** Lower is better. Bigger rooms and floor 1 cost more while later guests need them. */
 export function roomCost(room: Pick<Room, 'id' | 'number' | 'floor' | 'type'>, n: Need, p: Pressure = NO_PRESSURE, sameFloorFloors: number[] = []): number {
   let c = 0;
   const waste = typeRank(room.type) - n.minRank;
