@@ -1,0 +1,29 @@
+{
+  "name": "azzurro-hotel-autopilot",
+  "version": "1.0.0",
+  "description": "Autopilot for a small hotel: rooms, housekeeping, maintenance, guest messages and incident notices, with AI photo checks for staff work.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "check": "tsx scripts/check.ts",
+    "probe": "tsx scripts/probe.ts",
+    "cli": "tsx scripts/cli.ts",
+    "sim": "tsx src/sim/server.ts",
+    "demo": "tsx scripts/demo.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}
