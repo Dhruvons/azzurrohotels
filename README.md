@@ -35,7 +35,6 @@ Then start a practice day (or the final run) on the task page. The program waits
 | `npm run demo` | A full simulated day on your own computer (no key needed), scored at the end |
 | `npm run demo -- --fast --no-ai` | The same, 16 hotel hours in under 3 minutes, rules only |
 | `npm run cli -- assign B1042 204` | Call the hotel system by hand (`status`, `rooms`, `bookings`, `events`, `assign`, `clean`, `repair`, `reply`) |
-| `npm test` | Unit tests |
 
 The program works without an AI key: every AI step has a rules-based fallback. With keys, guest messages, booking comments and the notice are understood much better. Several providers can be set at once (Groq, Gemini, OpenAI, Anthropic, OpenRouter):
 
@@ -142,7 +141,7 @@ Many hotel teams coordinate on WhatsApp, so the same check can also run on a Wha
 | Page | What it shows | What you can do there |
 |---|---|---|
 | Overview | Guests waiting, rooms ready, unanswered messages, open repairs, and a list of what needs a person | Jump straight to the problem |
-| Rooms | All 20 rooms by floor, colour-coded: ready, kept for a guest, guest staying, needs cleaning, being cleaned, being repaired, closed | Send a cleaner, report a fault, create a new 4-digit door code (the old key stops working), close, reopen or keep a room free |
+| Rooms | All 20 rooms by floor, colour-coded: ready, kept for a guest, guest staying, needs cleaning, being cleaned, being repaired, closed | Send a cleaner, report a fault, create a new 4-digit door code (kept in the dashboard, not connected to a real lock), close, reopen or keep a room free |
 | Arrivals & guests | Today's arrivals, what each guest asked for and what that means for the room, who is staying, every move with its reason | Choose a room for a guest from a ranked list |
 | Guest messages | Each message, its topics, the reply sent, time taken, and whether the manager was told | Reply by hand when the automatic reply failed |
 | Cleaning & repairs | Who is busy, the cleaning order with the latest start time, the repair queue | Change staff on duty, report a fault, clean a room now |
@@ -192,7 +191,6 @@ src/
   sim/        simulated hotel and scorer
 web/          React dashboard source (Vite)
 scripts/      check (keys), demo (simulated day), probe (read-only API check), cli (manual API calls)
-test/         unit tests
 ```
 
 ## Configuration

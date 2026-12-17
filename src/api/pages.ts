@@ -2,9 +2,9 @@ import { asArray } from './normalize.js';
 import type { ApiResult } from './client.js';
 
 /**
- * The hotel system sends its booking report in pages of 8 and does not document how to ask for
- * the next page. This reads every page: it follows whatever paging fields the answer carries, and
- * otherwise tries the usual parameters, keeping the first one that brings new rows.
+ * The hotel system sends its booking report in pages. This reads every page: it follows whatever
+ * paging fields the answer carries, and otherwise tries the usual parameters, keeping the first one
+ * that brings new rows.
  */
 
 export interface PageMemory {

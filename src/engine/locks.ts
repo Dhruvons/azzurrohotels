@@ -35,7 +35,7 @@ export function newDoorCode(room: string, avoid: Iterable<string> = []): string 
 /**
  * Door codes. A reset drops whatever opened the room before and gives it one new 4-digit code.
  * A code ends when its guest leaves the room. Codes are never written to the log.
- * The hotel system has no door-lock function: a real lock would be programmed from reset() and end().
+ * The hotel system has no door-lock function: a real lock would be programmed from reset() and sync().
  */
 export class DoorLocks {
   constructor(private readonly engine: Engine) {}

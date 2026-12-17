@@ -8,6 +8,3 @@ reports/
 sim-results/
 *.log
 .DS_Store
-
-# private notes (interview prep)
-notes/

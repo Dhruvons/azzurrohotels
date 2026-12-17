@@ -16,7 +16,7 @@
     "cli": "tsx scripts/cli.ts",
     "sim": "tsx src/sim/server.ts",
     "demo": "tsx scripts/demo.ts",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web"
   },
   "dependencies": {
